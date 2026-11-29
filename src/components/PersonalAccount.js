@@ -4,7 +4,7 @@ import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "../firebase/config";
 import {
   getUserProfile,
-  getUserJobLeads,
+  subscribeUserJobLeads,
   deleteUserJobLead,
   updateUserProfile,
 } from "../firebase/firestore";
@@ -63,7 +63,12 @@ function PersonalAccount() {
   const [savedLeadsRevealed, setSavedLeadsRevealed] = useState(false);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+    let unsubscribeLeads = () => {};
+
+    const unsubscribeAuth = onAuthStateChanged(auth, async (currentUser) => {
+      unsubscribeLeads();
+      unsubscribeLeads = () => {};
+
       if (!currentUser) {
         navigate("/login");
         return;
@@ -71,31 +76,36 @@ function PersonalAccount() {
 
       setUser(currentUser);
 
-      try {
-        const [profileResult, jobLeadsResult] = await Promise.all([
-          getUserProfile(currentUser.uid),
-          getUserJobLeads(currentUser.uid),
-        ]);
+      getUserProfile(currentUser.uid)
+        .then((profileResult) => {
+          if (profileResult.success) {
+            setUserProfile(profileResult.data);
+            setEditForm(profileResult.data);
+          }
+        })
+        .catch((error) => {
+          console.error("Error fetching profile:", error);
+        });
 
-        if (profileResult.success) {
-          setUserProfile(profileResult.data);
-          setEditForm(profileResult.data);
+      unsubscribeLeads = subscribeUserJobLeads(
+        currentUser.uid,
+        (leads) => {
+          setJobLeads(leads);
+          setJobLeadsLoading(false);
+          setLoading(false);
+        },
+        (error) => {
+          console.error("Error fetching job leads:", error);
+          setJobLeadsLoading(false);
+          setLoading(false);
         }
-
-        if (jobLeadsResult.success) {
-          setJobLeads(jobLeadsResult.data);
-        } else {
-          console.error("Error fetching job leads:", jobLeadsResult.error);
-        }
-      } catch (error) {
-        console.error("Error fetching profile:", error);
-      } finally {
-        setJobLeadsLoading(false);
-        setLoading(false);
-      }
+      );
     });
 
-    return () => unsubscribe();
+    return () => {
+      unsubscribeAuth();
+      unsubscribeLeads();
+    };
   }, [navigate]);
 
   const handleEdit = () => {

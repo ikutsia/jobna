@@ -12,6 +12,7 @@ import {
   addDoc,
   serverTimestamp,
   runTransaction,
+  onSnapshot,
 } from "firebase/firestore";
 import { db } from "./config";
 import { parseLeadTicketNumber } from "../utils/jobLeadTickets";
@@ -214,19 +215,26 @@ const ensureUserJobLeadTickets = async (uid, jobLeads) => {
   });
 };
 
+const mapJobLeadsFromSnapshot = (querySnapshot) => {
+  const jobLeads = [];
+  querySnapshot.forEach((docSnap) => {
+    jobLeads.push({
+      id: docSnap.id,
+      ...docSnap.data(),
+    });
+  });
+  jobLeads.sort(
+    (a, b) => parseLeadCreatedAt(b.createdAt) - parseLeadCreatedAt(a.createdAt)
+  );
+  return jobLeads;
+};
+
 // Job Lead Operations
 export const getUserJobLeads = async (uid) => {
   try {
     const q = query(collection(db, "job_leads"), where("userId", "==", uid));
     const querySnapshot = await getDocs(q);
-    const jobLeads = [];
-
-    querySnapshot.forEach((docSnap) => {
-      jobLeads.push({
-        id: docSnap.id,
-        ...docSnap.data(),
-      });
-    });
+    const jobLeads = mapJobLeadsFromSnapshot(querySnapshot);
 
     try {
       await ensureUserJobLeadTickets(uid, jobLeads);
@@ -234,15 +242,44 @@ export const getUserJobLeads = async (uid) => {
       console.error("Job lead ticket backfill error:", ticketError);
     }
 
-    jobLeads.sort((a, b) => {
-      return parseLeadCreatedAt(b.createdAt) - parseLeadCreatedAt(a.createdAt);
-    });
-
     return { success: true, data: jobLeads };
   } catch (error) {
     console.error("Get job leads error:", error);
     return { success: false, error: error.message };
   }
+};
+
+export const subscribeUserJobLeads = (uid, onData, onError) => {
+  const q = query(collection(db, "job_leads"), where("userId", "==", uid));
+  let backfillAttempted = false;
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const jobLeads = mapJobLeadsFromSnapshot(snapshot);
+      onData(jobLeads);
+
+      if (backfillAttempted) {
+        return;
+      }
+      backfillAttempted = true;
+
+      const needsBackfill = jobLeads.some(
+        (lead) => parseLeadTicketNumber(lead.ticketNumber) == null
+      );
+      if (!needsBackfill) {
+        return;
+      }
+
+      ensureUserJobLeadTickets(uid, jobLeads).catch((ticketError) => {
+        console.error("Job lead ticket backfill error:", ticketError);
+      });
+    },
+    (error) => {
+      console.error("Subscribe job leads error:", error);
+      onError?.(error);
+    }
+  );
 };
 
 export const deleteUserJobLead = async (uid, leadId) => {

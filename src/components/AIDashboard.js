@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "../firebase/config";
 import {
-  getUserJobLeads,
+  subscribeUserJobLeads,
   updateUserJobLeadFolder,
   deleteUserJobLead,
 } from "../firebase/firestore";
@@ -125,7 +125,12 @@ function AIDashboard() {
   const [deleteError, setDeleteError] = useState("");
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+    let unsubscribeLeads = () => {};
+
+    const unsubscribeAuth = onAuthStateChanged(auth, (currentUser) => {
+      unsubscribeLeads();
+      unsubscribeLeads = () => {};
+
       if (!currentUser) {
         navigate("/login");
         return;
@@ -133,21 +138,23 @@ function AIDashboard() {
 
       setUser(currentUser);
 
-      try {
-        const result = await getUserJobLeads(currentUser.uid);
-        if (result.success) {
-          setJobLeads(result.data);
-        } else {
-          console.error("Error fetching job leads:", result.error);
+      unsubscribeLeads = subscribeUserJobLeads(
+        currentUser.uid,
+        (leads) => {
+          setJobLeads(leads);
+          setLoading(false);
+        },
+        (error) => {
+          console.error("Error fetching job leads:", error);
+          setLoading(false);
         }
-      } catch (error) {
-        console.error("Error fetching job leads:", error);
-      } finally {
-        setLoading(false);
-      }
+      );
     });
 
-    return () => unsubscribe();
+    return () => {
+      unsubscribeAuth();
+      unsubscribeLeads();
+    };
   }, [navigate]);
 
   const folderLeads = jobLeads.filter(
