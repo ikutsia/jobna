@@ -58,21 +58,22 @@ exports.handler = async (event) => {
     return json(405, { success: false, error: "Method Not Allowed" });
   }
 
-  const authHeader =
-    event.headers.authorization || event.headers.Authorization || "";
-  const idToken = authHeader.replace(/^Bearer\s+/i, "").trim();
-  if (!idToken) {
-    return json(401, {
-      success: false,
-      error: "Missing Firebase ID token. Open jobna.app and sign in again.",
-    });
-  }
-
   let payload;
   try {
     payload = JSON.parse(event.body || "{}");
   } catch {
     return json(400, { success: false, error: "Invalid JSON in request body" });
+  }
+
+  const authHeader =
+    event.headers.authorization || event.headers.Authorization || "";
+  const headerToken = authHeader.replace(/^Bearer\s+/i, "").trim();
+  const idToken = headerToken || String(payload.idToken || "").trim();
+  if (!idToken) {
+    return json(401, {
+      success: false,
+      error: "Missing Firebase ID token. Open jobna.app and sign in again.",
+    });
   }
 
   let firebaseAdmin;
