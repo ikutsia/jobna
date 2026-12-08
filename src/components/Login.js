@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { loginUser } from "../firebase/auth";
+import { loginUser, resetPassword } from "../firebase/auth";
 
 function getLoginErrorMessage(errorCode) {
   switch (errorCode) {
@@ -20,10 +20,25 @@ function getLoginErrorMessage(errorCode) {
   }
 }
 
+function getResetErrorMessage(errorCode) {
+  switch (errorCode) {
+    case "auth/invalid-email":
+      return "Enter a valid email address.";
+    case "auth/too-many-requests":
+      return "Too many attempts. Please wait a moment and try again.";
+    case "auth/network-request-failed":
+      return "Connection problem. Check your internet and try again.";
+    default:
+      return "Could not send a reset email. Please try again.";
+  }
+}
+
 function Login() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
   const [submitError, setSubmitError] = useState("");
+  const [resetMessage, setResetMessage] = useState("");
   const [formData, setFormData] = useState({
     email: "",
     password: "",
@@ -45,6 +60,9 @@ function Login() {
         ...prev,
         [name]: "",
       }));
+    }
+    if (name === "email") {
+      setResetMessage("");
     }
   };
 
@@ -70,6 +88,7 @@ function Login() {
     if (validateForm()) {
       setLoading(true);
       setSubmitError("");
+      setResetMessage("");
 
       try {
         const result = await loginUser(formData.email, formData.password);
@@ -88,6 +107,42 @@ function Login() {
       } finally {
         setLoading(false);
       }
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    const email = formData.email.trim();
+    if (!email) {
+      setErrors((prev) => ({ ...prev, email: "Email is required" }));
+      setResetMessage("");
+      setSubmitError("");
+      return;
+    }
+    if (!/\S+@\S+\.\S+/.test(email)) {
+      setErrors((prev) => ({ ...prev, email: "Email is invalid" }));
+      setResetMessage("");
+      setSubmitError("");
+      return;
+    }
+
+    setResetLoading(true);
+    setSubmitError("");
+    setResetMessage("");
+
+    try {
+      const result = await resetPassword(email);
+      if (result.success || result.errorCode === "auth/user-not-found") {
+        setResetMessage(
+          "If that email is registered, we sent a reset link. Check your inbox and spam folder."
+        );
+      } else {
+        setSubmitError(getResetErrorMessage(result.errorCode));
+      }
+    } catch (error) {
+      setSubmitError("Could not send a reset email. Please try again.");
+      console.error("Password reset error:", error);
+    } finally {
+      setResetLoading(false);
     }
   };
 
@@ -110,6 +165,11 @@ function Login() {
           {submitError && (
             <div className="mb-4 p-3 bg-red-100 border border-red-400 text-red-700 rounded">
               {submitError}
+            </div>
+          )}
+          {resetMessage && (
+            <div className="mb-4 p-3 bg-green-100 border border-green-400 text-green-800 rounded">
+              {resetMessage}
             </div>
           )}
 
@@ -183,9 +243,11 @@ function Login() {
               <div className="text-sm">
                 <button
                   type="button"
-                  className="font-medium text-blue-600 hover:text-blue-500"
+                  onClick={handleForgotPassword}
+                  disabled={resetLoading || loading}
+                  className="font-medium text-blue-600 hover:text-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Forgot password?
+                  {resetLoading ? "Sending..." : "Forgot password?"}
                 </button>
               </div>
             </div>
