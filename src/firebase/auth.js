@@ -6,20 +6,49 @@ import {
   sendEmailVerification,
   updateProfile,
   onAuthStateChanged,
+  onIdTokenChanged,
 } from "firebase/auth";
 import { doc, setDoc, getDoc } from "firebase/firestore";
 import { auth, db } from "./config";
 
-// Chrome extension ID (Jobna LinkedIn lead capture)
-const EXTENSION_ID = "cdchpfeiabfdgacbfaggafggncghminh";
+// Chrome Web Store ID of the Jobna extension (LinkedIn lead capture).
+// Set REACT_APP_EXTENSION_ID only to point a dev build at a different copy.
+const EXTENSION_ID =
+  process.env.REACT_APP_EXTENSION_ID || "ogdciaclgeoomemcfmfhjdonkmmhhaei";
 
 /**
- * Sync the logged-in Firebase user to the Chrome extension so job leads
- * can be saved under the real Firebase uid (not a local tester ID).
+ * Send one message straight to the Jobna extension.
  *
- * Uses two channels:
- * 1) chrome.runtime.sendMessage(extensionId) when externally_connectable works
- * 2) window.postMessage picked up by the extension's jobna-bridge content script
+ * Chrome delivers it only to the extension with EXTENSION_ID, and only when
+ * that extension lists this site in externally_connectable. The token is
+ * never put on the page (no window.postMessage), so other extensions running
+ * on jobna.app cannot read it from there.
+ */
+const sendToExtension = (message) =>
+  new Promise((resolve) => {
+    const runtime = typeof window !== "undefined" ? window.chrome?.runtime : null;
+    if (!runtime?.sendMessage) {
+      // Extension not installed, or installed after this page loaded
+      // (the extension then asks the user to refresh this page).
+      resolve(null);
+      return;
+    }
+    try {
+      runtime.sendMessage(EXTENSION_ID, message, (response) => {
+        if (runtime.lastError) {
+          resolve(null);
+          return;
+        }
+        resolve(response || null);
+      });
+    } catch (error) {
+      resolve(null);
+    }
+  });
+
+/**
+ * Give the Jobna extension the signed-in user's uid and a current Firebase ID
+ * token, or tell it to forget them when nobody is signed in.
  */
 export const syncAuthUserToExtension = async (user) => {
   try {
@@ -28,97 +57,64 @@ export const syncAuthUserToExtension = async (user) => {
     }
 
     if (!user) {
-      window.postMessage(
-        { source: "jobna-web-app", action: "CLEAR_AUTH_USER" },
-        window.location.origin
-      );
-      if (window.chrome?.runtime?.sendMessage) {
-        window.chrome.runtime.sendMessage(
-          EXTENSION_ID,
-          { action: "CLEAR_AUTH_USER" },
-          () => {
-            void window.chrome.runtime.lastError;
-          }
-        );
-      }
+      await sendToExtension({ action: "CLEAR_AUTH_USER" });
       return;
     }
 
     let idToken = null;
     try {
-      idToken = await user.getIdToken(true);
+      // Returns the cached token, or a fresh one if it is about to expire.
+      idToken = await user.getIdToken();
     } catch (tokenError) {
-      console.log("Could not refresh Firebase ID token:", tokenError.message);
+      console.log("Could not get Firebase ID token:", tokenError.message);
     }
 
     if (!idToken) {
-      console.log(
-        "Cannot sync extension auth: Firebase ID token is missing. Sign in again."
-      );
       return;
     }
 
-    const payload = {
+    const response = await sendToExtension({
       action: "SET_AUTH_USER",
       userId: user.uid,
       idToken,
-    };
-
-    console.log(
-      "Syncing extension auth with UID + idToken for:",
-      user.uid
-    );
-
-    // Backup channel: content script on this origin forwards to background
-    window.postMessage(
-      { source: "jobna-web-app", ...payload },
-      window.location.origin
-    );
-    console.log(
-      "Posted SET_AUTH_USER to page bridge for UID:",
-      user.uid
-    );
-
-    if (!window.chrome?.runtime?.sendMessage) {
-      console.log(
-        "chrome.runtime.sendMessage unavailable; relying on Jobna page bridge content script."
-      );
-      return;
-    }
-
-    console.log(
-      "Sending SET_AUTH_USER via chrome.runtime to extension",
-      EXTENSION_ID
-    );
-
-    window.chrome.runtime.sendMessage(EXTENSION_ID, payload, (response) => {
-      if (window.chrome.runtime.lastError) {
-        console.log(
-          "Chrome extension direct channel unavailable:",
-          window.chrome.runtime.lastError.message
-        );
-        return;
-      }
-
-      if (response?.success) {
-        console.log(
-          "Extension authenticated successfully with UID:",
-          user.uid
-        );
-      } else {
-        console.log("Chrome extension responded without success:", response);
-      }
     });
+
+    if (response?.success) {
+      console.log("Jobna extension connected for UID:", user.uid);
+    }
   } catch (error) {
     console.log("Could not sync auth to Chrome extension:", error.message);
   }
 };
 
-// Keep the extension in sync whenever Firebase auth state changes
-// (login, signup, refresh, or returning session).
-onAuthStateChanged(auth, (user) => {
+// Fires on sign-in, sign-out, page load with a saved session, and every time
+// Firebase renews the ID token (about hourly), so the extension never keeps
+// an expired token while jobna.app is open.
+onIdTokenChanged(auth, (user) => {
   syncAuthUserToExtension(user);
 });
+
+if (typeof window !== "undefined") {
+  // Re-send when the user comes back to a jobna.app tab, e.g. after the
+  // extension cleared an expired token.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      syncAuthUserToExtension(auth.currentUser);
+    }
+  });
+
+  // The extension's bridge script asks for a sync after it is updated.
+  // The request carries no data; the reply goes over the direct channel.
+  window.addEventListener("message", (event) => {
+    if (event.source !== window || event.origin !== window.location.origin) {
+      return;
+    }
+    const data = event.data;
+    if (data?.source === "jobna-extension" && data.action === "REQUEST_AUTH_SYNC") {
+      syncAuthUserToExtension(auth.currentUser);
+    }
+  });
+}
 
 // User registration with profile creation
 export const registerUser = async (email, password, userData) => {
@@ -256,7 +252,6 @@ export const updateUserProfile = async (uid, updates) => {
 // Auth state observer
 export const onAuthStateChange = (callback) => {
   return onAuthStateChanged(auth, (user) => {
-    syncAuthUserToExtension(user);
     callback(user);
   });
 };
