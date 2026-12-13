@@ -282,6 +282,62 @@ export const subscribeUserJobLeads = (uid, onData, onError) => {
   );
 };
 
+/**
+ * Create a job card by hand from the Job Tracker page.
+ * Saved by the same server function as LinkedIn leads, so it gets the next
+ * ticket number in the user's sequence and the server sets the date.
+ */
+export const createManualJobLead = async (user, fields) => {
+  try {
+    if (!user) {
+      return { success: false, error: "Please sign in again." };
+    }
+
+    const idToken = await user.getIdToken();
+    const response = await fetch("/.netlify/functions/save-job-lead", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        idToken,
+        source: "manual",
+        title: fields.title,
+        company: fields.company,
+        description: fields.description,
+        sourceUrl: fields.sourceUrl,
+      }),
+    });
+
+    let data = {};
+    try {
+      data = await response.json();
+    } catch {
+      data = {};
+    }
+
+    if (!response.ok || !data.success) {
+      return {
+        success: false,
+        error: data.error || "Could not create this job card. Please try again.",
+      };
+    }
+
+    return {
+      success: true,
+      leadId: data.leadId,
+      ticketNumber: data.ticketNumber,
+    };
+  } catch (error) {
+    console.error("Create manual job lead error:", error);
+    return {
+      success: false,
+      error: "Could not create this job card. Please try again.",
+    };
+  }
+};
+
 export const deleteUserJobLead = async (uid, leadId) => {
   try {
     if (!uid || !leadId) {

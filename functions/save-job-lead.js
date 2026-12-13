@@ -44,6 +44,15 @@ function parseLastTicketNumber(value) {
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
 }
 
+function isHttpUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 function asText(value, maxLength) {
   const text = value == null ? "" : String(value);
   return text.slice(0, maxLength);
@@ -99,15 +108,40 @@ exports.handler = async (event) => {
     });
   }
 
+  const source = asText(payload.source, 100).trim() || "linkedin";
+  const isManual = source.toLowerCase() === "manual";
+
+  // Job cards created by hand on the Job Tracker page: every field is
+  // required, and the date is always set here, not by the browser.
+  if (isManual) {
+    const missing = ["title", "company", "description", "sourceUrl"].filter(
+      (field) => !asText(payload[field], 100000).trim()
+    );
+    if (missing.length) {
+      return json(400, {
+        success: false,
+        error: `Please fill in: ${missing.join(", ")}.`,
+      });
+    }
+    if (!isHttpUrl(asText(payload.sourceUrl, 2000).trim())) {
+      return json(400, {
+        success: false,
+        error: "The job link must be a full web address starting with http:// or https://.",
+      });
+    }
+  }
+
   const lead = {
     userId: uid,
-    title: asText(payload.title, 500) || "Unknown Position",
-    company: asText(payload.company, 500) || "Unknown Company",
+    title: asText(payload.title, 500).trim() || "Unknown Position",
+    company: asText(payload.company, 500).trim() || "Unknown Company",
     description: asText(payload.description, 100000),
-    source: asText(payload.source, 100) || "linkedin",
+    source: isManual ? "manual" : source,
     status: asText(payload.status, 100) || "lead",
-    createdAt: asText(payload.createdAt, 80) || new Date().toISOString(),
-    sourceUrl: asText(payload.sourceUrl, 2000),
+    createdAt: isManual
+      ? new Date().toISOString()
+      : asText(payload.createdAt, 80) || new Date().toISOString(),
+    sourceUrl: asText(payload.sourceUrl, 2000).trim(),
     folder: "job-leads",
   };
 

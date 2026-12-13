@@ -6,6 +6,7 @@ import {
   subscribeUserJobLeads,
   updateUserJobLeadFolder,
   deleteUserJobLead,
+  createManualJobLead,
 } from "../firebase/firestore";
 import {
   JOB_LEAD_FOLDERS,
@@ -111,6 +112,22 @@ function getLeadSourceLabel(lead) {
   return "—";
 }
 
+const EMPTY_NEW_LEAD = {
+  title: "",
+  company: "",
+  sourceUrl: "",
+  description: "",
+};
+
+function isHttpUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 function AIDashboard() {
   const navigate = useNavigate();
   const [user, setUser] = useState(null);
@@ -123,6 +140,10 @@ function AIDashboard() {
   const [deletingLeadId, setDeletingLeadId] = useState(null);
   const [leadToDelete, setLeadToDelete] = useState(null);
   const [deleteError, setDeleteError] = useState("");
+  const [showCreateLead, setShowCreateLead] = useState(false);
+  const [newLead, setNewLead] = useState(EMPTY_NEW_LEAD);
+  const [creatingLead, setCreatingLead] = useState(false);
+  const [createError, setCreateError] = useState("");
 
   useEffect(() => {
     let unsubscribeLeads = () => {};
@@ -266,6 +287,61 @@ function AIDashboard() {
     }
   };
 
+  const handleOpenCreateLead = () => {
+    setNewLead(EMPTY_NEW_LEAD);
+    setCreateError("");
+    setShowCreateLead(true);
+  };
+
+  const handleCancelCreateLead = () => {
+    if (creatingLead) return;
+    setShowCreateLead(false);
+    setCreateError("");
+  };
+
+  const handleNewLeadChange = (field) => (event) => {
+    const { value } = event.target;
+    setNewLead((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const handleCreateLead = async (event) => {
+    event.preventDefault();
+    if (creatingLead) return;
+
+    const fields = {
+      title: newLead.title.trim(),
+      company: newLead.company.trim(),
+      sourceUrl: newLead.sourceUrl.trim(),
+      description: newLead.description.trim(),
+    };
+
+    if (!fields.title || !fields.company || !fields.sourceUrl || !fields.description) {
+      setCreateError("Please fill in all fields.");
+      return;
+    }
+    if (!isHttpUrl(fields.sourceUrl)) {
+      setCreateError(
+        "Please enter the full job link, starting with http:// or https://."
+      );
+      return;
+    }
+
+    setCreatingLead(true);
+    setCreateError("");
+    const result = await createManualJobLead(auth.currentUser, fields);
+    setCreatingLead(false);
+
+    if (!result.success) {
+      setCreateError(result.error);
+      return;
+    }
+
+    // The new card arrives through the live job leads subscription.
+    setShowCreateLead(false);
+    setNewLead(EMPTY_NEW_LEAD);
+    setActiveFolder("job-leads");
+  };
+
   if (loading) {
     return (
       <div className="py-24 flex items-center justify-center">
@@ -393,6 +469,16 @@ function AIDashboard() {
               )}
             </tbody>
           </table>
+        </div>
+
+        <div className="-mt-4 mb-8">
+          <button
+            type="button"
+            onClick={handleOpenCreateLead}
+            className="bg-[#217346] hover:bg-[#1a5c38] text-white font-semibold py-2 px-4 rounded-lg transition-colors text-sm"
+          >
+            + Create New Job Card
+          </button>
         </div>
 
         <p className="text-gray-600 mb-8">
@@ -609,6 +695,126 @@ function AIDashboard() {
           )}
         </div>
       </div>
+
+      {showCreateLead && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
+          onClick={handleCancelCreateLead}
+        >
+          <form
+            onSubmit={handleCreateLead}
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-white rounded-xl shadow-2xl p-6"
+            onClick={(event) => event.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="create-lead-title"
+            noValidate
+          >
+            <h2
+              id="create-lead-title"
+              className="text-xl font-semibold text-gray-900"
+            >
+              Create New Job Card
+            </h2>
+            <p className="text-sm text-gray-500 mt-2">
+              The card gets the next ticket number and today's date
+              automatically, and is added to Job leads.
+            </p>
+
+            <div className="mt-5 space-y-4">
+              <div>
+                <label
+                  htmlFor="new-lead-title"
+                  className="block text-sm font-medium text-gray-700 mb-1"
+                >
+                  Job title *
+                </label>
+                <input
+                  id="new-lead-title"
+                  type="text"
+                  value={newLead.title}
+                  onChange={handleNewLeadChange("title")}
+                  maxLength={500}
+                  autoFocus
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="new-lead-company"
+                  className="block text-sm font-medium text-gray-700 mb-1"
+                >
+                  Company *
+                </label>
+                <input
+                  id="new-lead-company"
+                  type="text"
+                  value={newLead.company}
+                  onChange={handleNewLeadChange("company")}
+                  maxLength={500}
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="new-lead-url"
+                  className="block text-sm font-medium text-gray-700 mb-1"
+                >
+                  Job link *
+                </label>
+                <input
+                  id="new-lead-url"
+                  type="url"
+                  value={newLead.sourceUrl}
+                  onChange={handleNewLeadChange("sourceUrl")}
+                  maxLength={2000}
+                  placeholder="https://"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="new-lead-description"
+                  className="block text-sm font-medium text-gray-700 mb-1"
+                >
+                  Job description *
+                </label>
+                <textarea
+                  id="new-lead-description"
+                  value={newLead.description}
+                  onChange={handleNewLeadChange("description")}
+                  maxLength={100000}
+                  rows={10}
+                  placeholder="Paste the job description here"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+            </div>
+
+            {createError && (
+              <p className="text-sm text-red-600 mt-3">{createError}</p>
+            )}
+
+            <div className="mt-6 flex flex-col-reverse sm:flex-row sm:justify-end gap-3">
+              <button
+                type="button"
+                onClick={handleCancelCreateLead}
+                disabled={creatingLead}
+                className="px-4 py-2 rounded-lg border border-gray-300 text-gray-700 font-semibold hover:bg-gray-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creatingLead}
+                className="px-4 py-2 rounded-lg bg-[#217346] hover:bg-[#1a5c38] text-white font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {creatingLead ? "Creating..." : "Create job card"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {leadToDelete && (
         <div
