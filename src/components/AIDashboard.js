@@ -15,6 +15,7 @@ import {
   getNextFolderId,
 } from "../utils/jobLeadFolders";
 import { getLeadTicketLabel, parseLeadTicketNumber } from "../utils/jobLeadTickets";
+import { buildLeadDocx, leadDocxFilename } from "../utils/leadDocx";
 
 function getLeadTitle(lead) {
   return lead.title || lead.jobTitle || lead.position || "Untitled job lead";
@@ -34,9 +35,43 @@ function getLeadDescription(lead) {
   );
 }
 
-function LeadTextToggle({ text }) {
+function downloadLeadAsWord(lead) {
+  const leadForFile = {
+    ...lead,
+    title: getLeadTitle(lead),
+    company: getLeadCompany(lead),
+    sourceUrl: lead.sourceUrl || lead.url || "",
+    description: getLeadDescription(lead),
+  };
+  const blob = new Blob([buildLeadDocx(leadForFile)], {
+    type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = leadDocxFilename(leadForFile);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function DownloadWordButton({ lead }) {
+  return (
+    <button
+      type="button"
+      onMouseDown={(event) => event.stopPropagation()}
+      onClick={() => downloadLeadAsWord(lead)}
+      className="border border-indigo-300 text-indigo-700 hover:bg-indigo-50 font-semibold py-1 px-3 rounded-lg transition-colors text-xs"
+    >
+      Download as word file
+    </button>
+  );
+}
+
+function LeadTextToggle({ lead }) {
   const [expanded, setExpanded] = useState(false);
-  const description = text || "No description available.";
+  const description = getLeadDescription(lead) || "No description available.";
 
   return (
     <div className="mt-3">
@@ -49,7 +84,15 @@ function LeadTextToggle({ text }) {
         {expanded ? "Hide text" : "Show text"}
       </button>
       {expanded && (
-        <p className="mt-3 text-gray-700 whitespace-pre-line">{description}</p>
+        <div className="mt-3">
+          <div className="flex justify-end mb-2">
+            <DownloadWordButton lead={lead} />
+          </div>
+          <p className="text-gray-700 whitespace-pre-line">{description}</p>
+          <div className="flex justify-end mt-3">
+            <DownloadWordButton lead={lead} />
+          </div>
+        </div>
       )}
     </div>
   );
@@ -654,7 +697,7 @@ function AIDashboard() {
                       <p className="text-xs text-gray-500 mt-2">
                         Saved on {formatLeadDate(lead.createdAt)}
                       </p>
-                      <LeadTextToggle text={getLeadDescription(lead)} />
+                      <LeadTextToggle lead={lead} />
                     </div>
 
                     <div className="flex flex-col gap-2 w-full sm:w-auto lg:min-w-[140px] lg:mr-4">
