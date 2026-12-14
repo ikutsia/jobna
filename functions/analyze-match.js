@@ -283,7 +283,9 @@ exports.handler = async (event) => {
       error.code,
       error.message,
       "| models tried:",
-      (error.tried || [model]).join(" -> ")
+      (error.tried || [model]).join(" -> "),
+      "| failed attempts:",
+      (error.failedAttempts || []).join(", ") || "none"
     );
 
     const messages = {
@@ -305,6 +307,8 @@ exports.handler = async (event) => {
   console.log("Analysis done", {
     model: result.model,
     modelsTried: result.tried.join(" -> "),
+    // Why earlier attempts failed, e.g. "gemini-2.5-flash-lite: QUOTA (429)"
+    failedAttempts: result.failedAttempts.join(", ") || "none",
     cvLength: cvText.length,
     jdLength: jdText.length,
     ms: result.ms,

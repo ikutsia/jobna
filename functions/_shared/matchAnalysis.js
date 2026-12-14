@@ -128,9 +128,10 @@ function buildUserPrompt(cvText, jdText) {
 }
 
 class AnalysisError extends Error {
-  constructor(message, code) {
+  constructor(message, code, status = null) {
     super(message);
     this.code = code;
+    this.status = status; // Gemini's HTTP status, when there is one
   }
 }
 
@@ -192,7 +193,11 @@ async function callGemini({
         : response.status === 400 || response.status === 403
         ? "CONFIG"
         : "UPSTREAM";
-    throw new AnalysisError(`Gemini error ${response.status}: ${message}`, code);
+    throw new AnalysisError(
+      `Gemini error ${response.status}: ${message}`,
+      code,
+      response.status
+    );
   }
 
   const candidate = body?.candidates?.[0];
@@ -398,6 +403,8 @@ async function analyzeMatch({
   const deadline = Date.now() + timeoutMs;
   const backup = fallbackModel && fallbackModel !== model ? fallbackModel : null;
   const tried = [];
+  // Why each earlier attempt failed, e.g. "gemini-2.5-flash-lite: QUOTA (429)".
+  const failedAttempts = [];
   let current = model;
   let lastError;
 
@@ -419,10 +426,15 @@ async function analyzeMatch({
         attempts: attempt,
         model: current,
         tried,
+        failedAttempts,
       };
     } catch (error) {
+      failedAttempts.push(
+        `${current}: ${error.code || "ERROR"}${error.status ? ` (${error.status})` : ""}`
+      );
       lastError = error;
       lastError.tried = tried;
+      lastError.failedAttempts = failedAttempts;
       const next = nextAttempt(error, current, model, backup, retryDelayMs);
       if (!next || deadline - Date.now() - next.delay < MIN_RETRY_MS) break;
       if (next.delay) {
