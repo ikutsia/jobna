@@ -5,6 +5,9 @@ const { analyzeMatch, PROMPT_VERSION } = require("./_shared/matchAnalysis");
 // The model can be changed in Netlify's environment variables without a
 // code change.
 const DEFAULT_MODEL = "gemini-2.5-flash-lite";
+// Tried when the main model is overloaded or over its limit. Set
+// GEMINI_FALLBACK_MODEL to "none" to turn the backup off.
+const DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite";
 const MONTHLY_LIMIT = 30;
 const MAX_TEXT_LENGTH = 30000;
 // Netlify stops a function after 10 seconds unless the site's limit is raised.
@@ -199,6 +202,10 @@ exports.handler = async (event) => {
     });
   }
   const model = process.env.GEMINI_MODEL || DEFAULT_MODEL;
+  const fallbackSetting =
+    process.env.GEMINI_FALLBACK_MODEL || DEFAULT_FALLBACK_MODEL;
+  const fallbackModel =
+    fallbackSetting.toLowerCase() === "none" ? null : fallbackSetting;
   const db = firebaseAdmin.firestore();
 
   // The same CV and job description again: return the saved report, free.
@@ -237,21 +244,29 @@ exports.handler = async (event) => {
     result = await analyzeMatch({
       apiKey,
       model,
+      fallbackModel,
       cvText,
       jdText,
       timeoutMs: GEMINI_TIMEOUT_MS,
     });
   } catch (error) {
     await refundAnalysis(firebaseAdmin, uid);
-    console.error("Analysis failed:", error.code, error.message);
+    console.error(
+      "Analysis failed:",
+      error.code,
+      error.message,
+      "| models tried:",
+      (error.tried || [model]).join(" -> ")
+    );
 
     const messages = {
       TIMEOUT: "The analysis took too long. Please try again.",
-      BUSY: "The analysis service is busy. Please try again in a few minutes.",
+      BUSY: "Google's AI service is overloaded right now. Please try again in a few minutes.",
+      QUOTA: "The AI service has reached its usage limit for now. Please try again later.",
       BAD_OUTPUT: "The AI returned an unreadable answer. Please try again.",
       CONFIG: "The analysis service is not configured. Please contact support.",
     };
-    return respond(error.code === "BUSY" ? 503 : 500, {
+    return respond(error.code === "BUSY" || error.code === "QUOTA" ? 503 : 500, {
       success: false,
       error:
         messages[error.code] ||
@@ -261,7 +276,8 @@ exports.handler = async (event) => {
 
   // Lengths and numbers only: never the CV, the job or the report text.
   console.log("Analysis done", {
-    model,
+    model: result.model,
+    modelsTried: result.tried.join(" -> "),
     cvLength: cvText.length,
     jdLength: jdText.length,
     ms: result.ms,
@@ -273,7 +289,7 @@ exports.handler = async (event) => {
 
   const report = {
     ...result.report,
-    model,
+    model: result.model,
     analyzedAt: new Date().toISOString(),
   };
 

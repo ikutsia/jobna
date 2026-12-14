@@ -183,8 +183,11 @@ async function callGemini({
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message = body?.error?.message || `HTTP ${response.status}`;
+    // 429: the key's usage limit. 503: Google is overloaded right now.
     const code =
-      response.status === 429 || response.status === 503
+      response.status === 429
+        ? "QUOTA"
+        : response.status === 503
         ? "BUSY"
         : response.status === 400 || response.status === 403
         ? "CONFIG"
@@ -357,11 +360,35 @@ function buildReport(raw, cvText) {
 // A retry is only worth starting with at least this much time left.
 const MIN_RETRY_MS = 4000;
 
-// One analysis, retried once on an unusable answer or a "busy" reply.
-// timeoutMs is the budget for all attempts together.
+const MAX_ATTEMPTS = 3;
+
+// Chooses the next attempt after a failed one, or null to give up.
+//  - unreadable answer: the same model again
+//  - main model busy or over its limit: the backup model straight away
+//  - backup busy too: the main model once more, after a short wait
+function nextAttempt(error, current, model, fallbackModel, retryDelayMs) {
+  if (error.code === "BAD_OUTPUT") {
+    return { model: current, delay: 0 };
+  }
+  if (error.code !== "BUSY" && error.code !== "QUOTA") {
+    return null;
+  }
+  if (fallbackModel && current !== fallbackModel) {
+    return { model: fallbackModel, delay: 0 };
+  }
+  if (error.code === "BUSY") {
+    return { model, delay: retryDelayMs };
+  }
+  return null;
+}
+
+// One analysis. timeoutMs is the budget for all attempts together; a
+// retry starts only with at least MIN_RETRY_MS left. fallbackModel is
+// tried when the main model is busy or over its limit.
 async function analyzeMatch({
   apiKey,
   model,
+  fallbackModel = null,
   cvText,
   jdText,
   timeoutMs = 25000,
@@ -369,12 +396,17 @@ async function analyzeMatch({
   retryDelayMs = 1500,
 }) {
   const deadline = Date.now() + timeoutMs;
+  const backup = fallbackModel && fallbackModel !== model ? fallbackModel : null;
+  const tried = [];
+  let current = model;
   let lastError;
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
+
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    tried.push(current);
     try {
       const result = await callGemini({
         apiKey,
-        model,
+        model: current,
         cvText,
         jdText,
         timeoutMs: Math.max(deadline - Date.now(), 1000),
@@ -385,16 +417,18 @@ async function analyzeMatch({
         usage: result.usage,
         ms: result.ms,
         attempts: attempt,
+        model: current,
+        tried,
       };
     } catch (error) {
       lastError = error;
-      // Retry once on an unusable answer or a "high demand" reply.
-      if (error.code !== "BAD_OUTPUT" && error.code !== "BUSY") break;
-      const delay = error.code === "BUSY" ? retryDelayMs : 0;
-      if (deadline - Date.now() - delay < MIN_RETRY_MS) break;
-      if (delay) {
-        await new Promise((resolve) => setTimeout(resolve, delay));
+      lastError.tried = tried;
+      const next = nextAttempt(error, current, model, backup, retryDelayMs);
+      if (!next || deadline - Date.now() - next.delay < MIN_RETRY_MS) break;
+      if (next.delay) {
+        await new Promise((resolve) => setTimeout(resolve, next.delay));
       }
+      current = next.model;
     }
   }
   throw lastError;
