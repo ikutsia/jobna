@@ -2,208 +2,239 @@ import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { getCurrentUser } from "../firebase/auth";
 
-const EMPTY_ANALYSIS_RESULTS = {
-  matchScore: 0,
-  skillsMatch: [],
-  missingSkills: [],
-  recommendations: [],
-  assessment: "",
-  keywordAnalysis: {},
-  atsAnalysis: {
-    overallScore: 0,
-    grade: "F",
-    breakdown: {},
-    recommendations: [],
-  },
+const LABEL_STYLES = {
+  Strong: { ring: "border-green-500", text: "text-green-700", bg: "bg-green-50" },
+  Good: { ring: "border-blue-500", text: "text-blue-700", bg: "bg-blue-50" },
+  Partial: { ring: "border-amber-500", text: "text-amber-700", bg: "bg-amber-50" },
+  Weak: { ring: "border-red-500", text: "text-red-700", bg: "bg-red-50" },
 };
 
-const uniqueNormalizedTerms = (items) => {
-  const seen = new Set();
-  const unique = [];
-  (Array.isArray(items) ? items : []).forEach((item) => {
-    const label = String(item ?? "").trim();
-    const key = label.toLowerCase();
-    if (!key || seen.has(key)) return;
-    seen.add(key);
-    unique.push(label);
-  });
-  return unique;
+const STATUS_STYLES = {
+  met: { label: "Met", className: "bg-green-100 text-green-800" },
+  partial: { label: "Partly met", className: "bg-amber-100 text-amber-800" },
+  missing: { label: "Missing", className: "bg-red-100 text-red-800" },
 };
 
-const pickNumeric = (value) =>
-  typeof value === "number" && Number.isFinite(value) ? value : null;
+const isUsableReport = (report) =>
+  report &&
+  typeof report.score === "number" &&
+  Array.isArray(report.requirements) &&
+  report.requirements.length > 0;
 
-const mergeScoreSection = (section) => {
-  if (!section || typeof section !== "object") {
-    return { score: null };
-  }
+const formatYears = (years) => `${years} ${years === 1 ? "year" : "years"}`;
 
-  return {
-    ...section,
-    score: pickNumeric(section.score),
-    yearsFound: pickNumeric(section.yearsFound ?? section.candidate),
-    yearsRequired: pickNumeric(section.yearsRequired ?? section.required),
-    candidate: pickNumeric(section.yearsFound ?? section.candidate),
-    required: pickNumeric(section.yearsRequired ?? section.required),
-  };
-};
-
-const formatExperienceDetail = (section) => {
-  const required = section?.yearsRequired ?? section?.required;
-  const found = section?.yearsFound ?? section?.candidate;
-  const hasRequired = typeof required === "number" && required > 0;
-  const hasFound = typeof found === "number" && found > 0;
-
-  if (!hasRequired) {
-    return "Not specified in JD";
-  }
-
-  return `${hasFound ? found : 0} years vs ${required} required`;
-};
-
-const mergeAnalysisResults = (payload) => {
-  if (!payload || typeof payload !== "object") {
-    return EMPTY_ANALYSIS_RESULTS;
-  }
-
-  const matchedKeywords = uniqueNormalizedTerms(
-    payload.keywordAnalysis?.matches || payload.skillsMatch
-  );
-  const missingSkills = uniqueNormalizedTerms(payload.missingSkills);
-  const reportedTotal = Number(
-    payload.keywordAnalysis?.total ||
-      payload.atsAnalysis?.breakdown?.keywordMatch?.total ||
-      0
-  );
-  const totalKeywords = Math.max(reportedTotal, 0);
-  const foundCount =
-    totalKeywords > 0
-      ? Math.min(matchedKeywords.length, totalKeywords)
-      : matchedKeywords.length;
-  const displayMatches = matchedKeywords.slice(0, foundCount);
-  const keywordScore =
-    totalKeywords > 0
-      ? Math.round((foundCount / totalKeywords) * 100)
-      : pickNumeric(payload.keywordAnalysis?.score);
-
-  const incomingBreakdown = payload.atsAnalysis?.breakdown || {};
-  const experienceMatch = mergeScoreSection(
-    incomingBreakdown.experienceMatch || payload.experienceAnalysis
-  );
-  const educationMatch = mergeScoreSection(incomingBreakdown.educationMatch);
-  const formatScore = mergeScoreSection(incomingBreakdown.format);
-  const contentQuality = mergeScoreSection(
-    incomingBreakdown.contentQuality || payload.contentQualityAnalysis
-  );
-
-  return {
-    ...EMPTY_ANALYSIS_RESULTS,
-    ...payload,
-    matchScore: pickNumeric(payload.matchScore) ?? 0,
-    skillsMatch: displayMatches,
-    missingSkills,
-    recommendations: payload.recommendations || [],
-    keywordAnalysis: {
-      ...(payload.keywordAnalysis || {}),
-      matches: displayMatches,
-      found: foundCount,
-      total: totalKeywords || foundCount,
-      score: keywordScore ?? 0,
-      description: `${foundCount} out of ${
-        totalKeywords || foundCount
-      } keywords found`,
-    },
-    atsAnalysis: {
-      ...EMPTY_ANALYSIS_RESULTS.atsAnalysis,
-      ...payload.atsAnalysis,
-      overallScore:
-        pickNumeric(payload.atsAnalysis?.overallScore) ??
-        pickNumeric(payload.matchScore) ??
-        0,
-      breakdown: {
-        keywordMatch: {
-          ...(incomingBreakdown.keywordMatch || {}),
-          matched: foundCount,
-          total: totalKeywords || foundCount,
-          score: keywordScore ?? 0,
-        },
-        experienceMatch,
-        educationMatch,
-        format: formatScore,
-        contentQuality,
-      },
-      recommendations:
-        payload.atsAnalysis?.recommendations || payload.recommendations || [],
-    },
-  };
-};
-
-const AtsBreakdownCard = ({ title, score, subtitle, getScoreColor, getScoreBgColor }) => {
-  const hasScore = typeof score === "number" && Number.isFinite(score);
+function ScoreCard({ report }) {
+  const style = LABEL_STYLES[report.label] || LABEL_STYLES.Partial;
+  const { yearsRequired, yearsFound } = report.experience || {};
 
   return (
-    <div className="bg-gray-50 rounded-lg p-4">
-      <div className="flex justify-between items-center mb-2">
-        <span className="font-medium text-gray-900">{title}</span>
-        <span
-          className={`text-lg font-bold ${
-            hasScore ? getScoreColor(score) : "text-gray-500"
-          }`}
+    <div className="bg-white rounded-2xl shadow-xl p-8">
+      <div className="flex flex-col md:flex-row md:items-center gap-6">
+        <div
+          className={`flex-shrink-0 mx-auto md:mx-0 w-32 h-32 rounded-full border-8 ${style.ring} flex flex-col items-center justify-center`}
         >
-          {hasScore ? `${score}%` : "N/A"}
+          <span className={`text-3xl font-bold ${style.text}`}>
+            {report.score}%
+          </span>
+          <span className={`text-sm font-semibold ${style.text}`}>
+            {report.label} match
+          </span>
+        </div>
+        <div className="flex-1">
+          {report.jobTitle && (
+            <h2 className="text-2xl font-bold text-gray-900 mb-1">
+              {report.jobTitle}
+            </h2>
+          )}
+          <p className="text-gray-700 font-medium mb-3">
+            {report.mustHave?.met ?? 0} of {report.mustHave?.total ?? 0}{" "}
+            must-have requirements met
+            {typeof yearsRequired === "number" && (
+              <span className="text-gray-500 font-normal">
+                {" "}
+                · The job asks for {formatYears(yearsRequired)}
+                {typeof yearsFound === "number"
+                  ? `, your CV shows ${formatYears(yearsFound)}`
+                  : ""}
+              </span>
+            )}
+          </p>
+          {report.summary && (
+            <p className={`${style.bg} rounded-lg p-4 text-gray-800`}>
+              {report.summary}
+            </p>
+          )}
+        </div>
+      </div>
+      <p className="text-xs text-gray-400 mt-4">
+        AI estimate. Employers' hiring systems vary.
+      </p>
+    </div>
+  );
+}
+
+function TopActions({ actions }) {
+  if (!actions?.length) return null;
+  return (
+    <div className="bg-white rounded-2xl shadow-xl p-8">
+      <h3 className="text-xl font-semibold text-gray-900 mb-4">
+        What to improve first
+      </h3>
+      <ol className="space-y-3">
+        {actions.map((action, index) => (
+          <li key={index} className="flex gap-3">
+            <span className="flex-shrink-0 w-7 h-7 rounded-full bg-orange-600 text-white text-sm font-bold flex items-center justify-center">
+              {index + 1}
+            </span>
+            <span className="text-gray-800 pt-0.5">{action}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+function RequirementItem({ item }) {
+  const status = STATUS_STYLES[item.status] || STATUS_STYLES.missing;
+  return (
+    <li className="py-4 border-b border-gray-100 last:border-b-0">
+      <div className="flex items-start gap-3">
+        <span
+          className={`flex-shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold ${status.className}`}
+        >
+          {status.label}
+        </span>
+        <div className="flex-1 min-w-0">
+          <p className="text-gray-900 font-medium">{item.requirement}</p>
+          {item.evidence && item.evidenceVerified !== false && (
+            <p className="mt-1 text-sm text-gray-600 italic border-l-2 border-gray-300 pl-3">
+              From your CV: “{item.evidence}”
+            </p>
+          )}
+          {item.evidenceVerified === false && (
+            <p className="mt-1 text-xs text-amber-700">
+              The AI could not point to an exact line in your CV for this, so
+              it counts as partly met at most.
+            </p>
+          )}
+          {item.suggestion && (
+            <p className="mt-1 text-sm text-blue-800">{item.suggestion}</p>
+          )}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function RequirementList({ title, subtitle, items }) {
+  if (!items.length) return null;
+  const met = items.filter((item) => item.status === "met").length;
+  return (
+    <div className="bg-white rounded-2xl shadow-xl p-8">
+      <div className="flex items-baseline justify-between mb-2">
+        <h3 className="text-xl font-semibold text-gray-900">{title}</h3>
+        <span className="text-sm text-gray-500">
+          {met} of {items.length} met
         </span>
       </div>
-      <p className="text-sm text-gray-600">{subtitle}</p>
-      <div className="w-full bg-gray-200 rounded-full h-2 mt-2">
-        <div
-          className={`h-2 rounded-full ${
-            hasScore
-              ? getScoreBgColor(score)
-                  .replace("bg-", "bg-")
-                  .replace("-100", "-500")
-              : "bg-gray-300"
-          }`}
-          style={{ width: `${hasScore ? score : 0}%` }}
-        ></div>
+      <p className="text-sm text-gray-500 mb-2">{subtitle}</p>
+      <ul>
+        {items.map((item, index) => (
+          <RequirementItem key={index} item={item} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function CvWriting({ writing }) {
+  const strengths = writing?.strengths || [];
+  const improvements = writing?.improvements || [];
+  if (!strengths.length && !improvements.length) return null;
+  return (
+    <div className="bg-white rounded-2xl shadow-xl p-8">
+      <h3 className="text-xl font-semibold text-gray-900 mb-1">
+        Feedback on your CV's writing
+      </h3>
+      <p className="text-sm text-gray-500 mb-4">
+        About the CV itself, not this job. It does not affect the score.
+      </p>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div>
+          <h4 className="font-semibold text-green-700 mb-2">Strengths</h4>
+          <ul className="list-disc pl-5 space-y-1 text-gray-700">
+            {strengths.map((text, index) => (
+              <li key={index}>{text}</li>
+            ))}
+          </ul>
+        </div>
+        <div>
+          <h4 className="font-semibold text-amber-700 mb-2">Could be better</h4>
+          <ul className="list-disc pl-5 space-y-1 text-gray-700">
+            {improvements.map((text, index) => (
+              <li key={index}>{text}</li>
+            ))}
+          </ul>
+        </div>
       </div>
     </div>
   );
-};
+}
 
-// AI components removed - now using single AI analysis mode
+function AnalysisReport({ report, onReset }) {
+  const musts = report.requirements.filter((item) => item.importance === "must");
+  const nices = report.requirements.filter((item) => item.importance !== "must");
+
+  return (
+    <div className="space-y-6">
+      <ScoreCard report={report} />
+      <TopActions actions={report.topActions} />
+      <RequirementList
+        title="Must-have requirements"
+        subtitle="Required for the role. These count three times as much as nice-to-haves."
+        items={musts}
+      />
+      <RequirementList
+        title="Nice-to-have requirements"
+        subtitle="Mentioned as a plus in the job description."
+        items={nices}
+      />
+      <CvWriting writing={report.cvWriting} />
+      <div className="flex justify-center">
+        <button
+          onClick={onReset}
+          className="bg-orange-600 hover:bg-orange-700 text-white font-semibold py-3 px-8 rounded-lg transition-colors duration-200 shadow-lg hover:shadow-xl"
+        >
+          Start New Analysis
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function AnalyzeNow() {
-  const [analysisData, setAnalysisData] = useState({
-    isAnalyzing: false,
-    analysisProgress: 0,
-    analysisComplete: false,
-  });
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [error, setError] = useState(null);
+  const [report, setReport] = useState(null);
 
-  const [analysisResults, setAnalysisResults] = useState(
-    EMPTY_ANALYSIS_RESULTS
-  );
+  const hasCv = !!localStorage.getItem("cvText");
+  const hasJd = !!localStorage.getItem("jdText");
 
-  // Real analysis with OpenAI
   const handleAnalyze = async () => {
-    try {
-      setAnalysisData((prev) => ({
-        ...prev,
-        isAnalyzing: true,
-        error: null,
-      }));
+    setIsAnalyzing(true);
+    setError(null);
 
+    try {
       const user = getCurrentUser();
       if (!user) {
-        throw new Error("Please log in to analyze your CV and job description");
+        throw new Error("Please log in to analyze your CV and job description.");
       }
 
-      // Get actual uploaded files from localStorage
       const cvText = localStorage.getItem("cvText");
       const jdText = localStorage.getItem("jdText");
-
       if (!cvText || !jdText) {
         throw new Error(
-          "Please upload both CV and Job Description files first. Go to the upload pages to add your documents."
+          "Please upload both your CV and the job description first."
         );
       }
 
@@ -227,136 +258,79 @@ function AnalyzeNow() {
       }
 
       const data = await response.json().catch(() => ({}));
-
       if (!response.ok || data.success === false) {
-        throw new Error(data.error || "Analysis Failed");
+        throw new Error(
+          data.error ||
+            (response.status === 502 || response.status === 504
+              ? "The analysis took too long. Please try again."
+              : "The analysis could not be completed. Please try again.")
+        );
+      }
+      if (!isUsableReport(data.data)) {
+        throw new Error("The analysis could not be completed. Please try again.");
       }
 
-      const rawResults = data.data;
-      const hasScore =
-        typeof rawResults?.matchScore === "number" ||
-        typeof rawResults?.atsAnalysis?.overallScore === "number" ||
-        typeof rawResults?.keywordAnalysis?.score === "number";
-
-      if (!rawResults || !hasScore) {
-        throw new Error("Analysis Failed");
-      }
-
-      const results = mergeAnalysisResults(rawResults);
-
-      setAnalysisResults(results);
-      setAnalysisData({
-        isAnalyzing: false,
-        analysisComplete: true,
-        analysisProgress: 100,
-        error: null,
-      });
-    } catch (error) {
-      console.error("Analysis error:", error);
-
+      setReport(data.data);
+    } catch (err) {
       // The server returns messages written for the user; show them as-is.
-      const errorMessage = error?.message || "Analysis Failed";
-
-      setAnalysisResults(EMPTY_ANALYSIS_RESULTS);
-      setAnalysisData({
-        isAnalyzing: false,
-        analysisComplete: false,
-        analysisProgress: 0,
-        error: errorMessage,
-      });
+      setError(err?.message || "The analysis could not be completed.");
+    } finally {
+      setIsAnalyzing(false);
     }
-  };
-
-  const getScoreColor = (score) => {
-    if (score >= 90) return "text-green-600";
-    if (score >= 80) return "text-blue-600";
-    if (score >= 70) return "text-yellow-600";
-    return "text-red-600";
-  };
-
-  const getScoreBgColor = (score) => {
-    if (score >= 90) return "bg-green-100";
-    if (score >= 80) return "bg-blue-100";
-    if (score >= 70) return "bg-yellow-100";
-    return "bg-red-100";
-  };
-
-  const getATSScoreColor = (score) => {
-    if (score >= 90) return "text-green-600";
-    if (score >= 80) return "text-blue-600";
-    if (score >= 70) return "text-yellow-600";
-    if (score >= 60) return "text-orange-600";
-    return "text-red-600";
-  };
-
-  const getATSScoreBgColor = (score) => {
-    if (score >= 90) return "bg-green-100";
-    if (score >= 80) return "bg-blue-100";
-    if (score >= 70) return "bg-yellow-100";
-    if (score >= 60) return "bg-orange-100";
-    return "bg-red-100";
   };
 
   return (
     <div className="py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-6xl mx-auto">
-        {/* Header */}
+      <div className="max-w-4xl mx-auto">
         <div className="text-center mb-8">
           <h1 className="text-3xl font-bold text-gray-900 mb-2">
             Analyze Your CV Against Job Description
           </h1>
           <p className="text-gray-600">
-            Get detailed insights on how well your CV matches the job
-            requirements
+            See which requirements your CV covers, what is missing, and what
+            to improve first
           </p>
         </div>
 
-        {!analysisData?.analysisComplete ? (
+        {report ? (
+          <AnalysisReport
+            report={report}
+            onReset={() => {
+              setReport(null);
+              setError(null);
+            }}
+          />
+        ) : (
           <div className="bg-white rounded-2xl shadow-xl p-8">
             <div className="text-center space-y-8">
-              {/* File Upload Status */}
               <div className="space-y-4">
                 <h3 className="text-lg font-semibold text-gray-900">
                   Required Files Status
                 </h3>
 
-                {/* CV Status */}
                 <div className="flex items-center justify-center space-x-3">
                   <div
                     className={`w-4 h-4 rounded-full ${
-                      localStorage.getItem("cvText")
-                        ? "bg-green-500"
-                        : "bg-red-500"
+                      hasCv ? "bg-green-500" : "bg-red-500"
                     }`}
                   ></div>
                   <span className="text-sm text-gray-600">
-                    CV:{" "}
-                    {localStorage.getItem("cvText")
-                      ? "✅ Uploaded"
-                      : "❌ Not uploaded"}
+                    CV: {hasCv ? "✅ Uploaded" : "❌ Not uploaded"}
                   </span>
                 </div>
 
-                {/* Job Description Status */}
                 <div className="flex items-center justify-center space-x-3">
                   <div
-                    className={`w-4 h-5 rounded-full ${
-                      localStorage.getItem("jdText")
-                        ? "bg-green-500"
-                        : "bg-red-500"
+                    className={`w-4 h-4 rounded-full ${
+                      hasJd ? "bg-green-500" : "bg-red-500"
                     }`}
                   ></div>
                   <span className="text-sm text-gray-600">
-                    Job Description:{" "}
-                    {localStorage.getItem("jdText")
-                      ? "✅ Uploaded"
-                      : "❌ Not uploaded"}
+                    Job Description: {hasJd ? "✅ Uploaded" : "❌ Not uploaded"}
                   </span>
                 </div>
 
-                {/* Instructions */}
-                {(!localStorage.getItem("cvText") ||
-                  !localStorage.getItem("jdText")) && (
+                {(!hasCv || !hasJd) && (
                   <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                     <p className="text-sm text-blue-800">
                       Please upload both your CV and Job Description files first
@@ -380,562 +354,34 @@ function AnalyzeNow() {
                 )}
               </div>
 
-              {/* Error Display */}
-              {analysisData?.error && (
+              {error && (
                 <div className="bg-red-50 border border-red-200 rounded-lg p-4 text-left">
-                  <div className="flex items-start">
-                    <svg
-                      className="w-5 h-5 text-red-400 mr-2 mt-0.5 flex-shrink-0"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                      />
-                    </svg>
-                    <div>
-                      <p className="text-sm font-semibold text-red-800">
-                        Analysis Failed
-                      </p>
-                      <p className="text-sm text-red-700 mt-1">
-                        {analysisData.error}
-                      </p>
-                    </div>
-                  </div>
+                  <p className="text-sm font-semibold text-red-800">
+                    Analysis Failed
+                  </p>
+                  <p className="text-sm text-red-700 mt-1">{error}</p>
                 </div>
               )}
 
-              {/* Analysis Progress */}
-              {analysisData?.isAnalyzing && (
-                <div className="text-center">
-                  <div className="mb-4">
-                    <div className="w-full bg-gray-200 rounded-full h-3">
-                      <div
-                        className="bg-orange-600 h-3 rounded-full transition-all duration-300"
-                        style={{ width: `${analysisData?.analysisProgress || 0}%` }}
-                      ></div>
-                    </div>
-                    <p className="text-sm text-gray-600 mt-2">
-                      Analyzing... {analysisData?.analysisProgress || 0}%
-                    </p>
-                  </div>
+              {isAnalyzing && (
+                <div className="flex flex-col items-center gap-3">
+                  <div className="w-10 h-10 border-4 border-orange-200 border-t-orange-600 rounded-full animate-spin"></div>
+                  <p className="text-sm text-gray-600">
+                    Comparing your CV with the job's requirements. This
+                    usually takes a few seconds.
+                  </p>
                 </div>
               )}
 
-              {/* Action Buttons */}
               <div className="flex justify-center">
                 <button
                   onClick={handleAnalyze}
-                  disabled={
-                    analysisData?.isAnalyzing ||
-                    !localStorage.getItem("cvText") ||
-                    !localStorage.getItem("jdText")
-                  }
+                  disabled={isAnalyzing || !hasCv || !hasJd}
                   className="bg-orange-600 hover:bg-orange-700 disabled:bg-gray-400 text-white font-semibold py-4 px-8 rounded-lg transition-colors duration-200 transform hover:scale-105 shadow-lg hover:shadow-xl disabled:transform-none text-lg"
                 >
-                  {analysisData?.isAnalyzing ? "Analyzing..." : "Start Analysis"}
+                  {isAnalyzing ? "Analyzing..." : "Start Analysis"}
                 </button>
               </div>
-            </div>
-          </div>
-        ) : !analysisResults ? (
-          <div className="bg-white rounded-2xl shadow-xl p-8 text-center">
-            <p className="text-gray-600">Loading analysis...</p>
-          </div>
-        ) : (
-          /* Analysis Results */
-          <div className="space-y-6">
-            {/* Match Score */}
-            <div className="bg-white rounded-2xl shadow-xl p-8">
-              <h2 className="text-2xl font-bold text-gray-900 mb-6">
-                Analysis Results
-              </h2>
-
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
-                {/* Traditional Match Score */}
-                <div className="text-center">
-                  <div
-                    className={`inline-flex items-center justify-center w-24 h-24 rounded-full ${getScoreBgColor(
-                      analysisResults?.matchScore
-                    )} mb-4`}
-                  >
-                    <span
-                      className={`text-2xl font-bold ${getScoreColor(
-                        analysisResults?.matchScore
-                      )}`}
-                    >
-                      {analysisResults?.matchScore}%
-                    </span>
-                  </div>
-                  <h3 className="text-lg font-semibold text-gray-900 mb-2">
-                    Match Score
-                  </h3>
-                  <p className="text-sm text-gray-600">
-                    CV matches {analysisResults?.matchScore}% of job requirements
-                  </p>
-                </div>
-
-                {/* ATS Score */}
-                <div className="text-center">
-                  <div
-                    className={`inline-flex items-center justify-center w-24 h-24 rounded-full ${getATSScoreBgColor(
-                      analysisResults?.atsAnalysis?.overallScore
-                    )} mb-4`}
-                  >
-                    <span
-                      className={`text-2xl font-bold ${getATSScoreColor(
-                        analysisResults?.atsAnalysis?.overallScore
-                      )}`}
-                    >
-                      {analysisResults?.atsAnalysis?.overallScore || 0}%
-                    </span>
-                  </div>
-                  <h3 className="text-lg font-semibold text-gray-900 mb-2">
-                    ATS Score
-                  </h3>
-                  <p className="text-sm text-gray-600">
-                    Grade:{" "}
-                    <span className="font-bold text-lg">
-                      {analysisResults?.atsAnalysis?.grade}
-                    </span>
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Keyword Analysis */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Matching Keywords */}
-              <div className="bg-white rounded-2xl shadow-xl p-8">
-                <h3 className="text-xl font-semibold text-gray-900 mb-4 flex items-center">
-                  <svg
-                    className="w-6 h-6 text-green-500 mr-2"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-                    />
-                  </svg>
-                  Matching Keywords
-                </h3>
-                <div className="flex flex-wrap gap-2">
-                  {analysisResults?.skillsMatch &&
-                  analysisResults.skillsMatch.length > 0 ? (
-                    analysisResults.skillsMatch.map((skill, index) => (
-                      <span
-                        key={index}
-                        className="bg-green-100 text-green-800 px-3 py-1 rounded-full text-sm font-medium"
-                      >
-                        {skill}
-                      </span>
-                    ))
-                  ) : (
-                    <p className="text-gray-500 text-sm">
-                      No matching keywords found yet.
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              {/* Missing Keywords */}
-              <div className="bg-white rounded-2xl shadow-xl p-8">
-                <h3 className="text-xl font-semibold text-gray-900 mb-4 flex items-center">
-                  <svg
-                    className="w-6 h-6 text-red-500 mr-2"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M6 18L18 6M6 6l12 12"
-                    />
-                  </svg>
-                  Missing Keywords
-                </h3>
-                <div className="flex flex-wrap gap-2">
-                  {analysisResults?.missingSkills &&
-                  analysisResults.missingSkills.length > 0 ? (
-                    analysisResults.missingSkills.map((skill, index) => (
-                      <span
-                        key={index}
-                        className="bg-red-100 text-red-800 px-3 py-1 rounded-full text-sm font-medium"
-                      >
-                        {skill}
-                      </span>
-                    ))
-                  ) : (
-                    <p className="text-gray-500 text-sm">
-                      No missing keywords identified yet.
-                    </p>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Overall Assessment */}
-            <div className="bg-white rounded-2xl shadow-xl p-8">
-              <h3 className="text-xl font-semibold text-gray-900 mb-4 flex items-center">
-                <svg
-                  className="w-6 h-5 text-blue-500 mr-2"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"
-                  />
-                </svg>
-                Overall Assessment
-              </h3>
-              <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                <p className="text-gray-700">
-                  {analysisResults?.assessment || "No assessment available yet."}
-                </p>
-              </div>
-            </div>
-
-            {/* Keyword Analysis */}
-            <div className="bg-white rounded-2xl shadow-xl p-8">
-              <h3 className="text-xl font-semibold text-gray-900 mb-4">
-                Keyword Analysis
-              </h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {analysisResults?.keywordAnalysis &&
-                Object.keys(analysisResults?.keywordAnalysis).length > 0 ? (
-                  <>
-                    {/* Score */}
-                    <div className="border border-gray-200 rounded-lg p-4">
-                      <div className="flex justify-between items-center mb-2">
-                        <span className="font-medium text-gray-900">Score</span>
-                        <span className="px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
-                          {analysisResults?.keywordAnalysis?.score || 0}%
-                        </span>
-                      </div>
-                      <p className="text-sm text-gray-600">Match percentage</p>
-                    </div>
-
-                    {/* Found */}
-                    <div className="border border-gray-200 rounded-lg p-4">
-                      <div className="flex justify-between items-center mb-2">
-                        <span className="font-medium text-gray-900">Found</span>
-                        <span className="px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                          {analysisResults?.keywordAnalysis?.found || 0}
-                        </span>
-                      </div>
-                      <p className="text-sm text-gray-600">Keywords matched</p>
-                    </div>
-
-                    {/* Total */}
-                    <div className="border border-gray-200 rounded-lg p-4">
-                      <div className="flex justify-between items-center mb-2">
-                        <span className="font-medium text-gray-900">Total</span>
-                        <span className="px-2 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
-                          {analysisResults?.keywordAnalysis?.total || 0}
-                        </span>
-                      </div>
-                      <p className="text-sm text-gray-600">
-                        Keywords in job description
-                      </p>
-                    </div>
-
-                    {/* Matches */}
-                    <div className="border border-gray-200 rounded-lg p-4">
-                      <div className="flex justify-between items-center mb-2">
-                        <span className="font-medium text-gray-900">
-                          Matches
-                        </span>
-                        <span className="px-2 py-1 rounded-full text-xs font-medium bg-purple-100 text-purple-800">
-                          {analysisResults?.keywordAnalysis?.matches?.length || 0}
-                        </span>
-                      </div>
-                      <p className="text-sm text-gray-600">Matched keywords</p>
-                    </div>
-
-                    {/* Description */}
-                    <div className="border border-gray-200 rounded-lg p-4">
-                      <div className="flex justify-between items-center mb-2">
-                        <span className="font-medium text-gray-900">
-                          Description
-                        </span>
-                      </div>
-                      <p className="text-sm text-gray-600">
-                        {analysisResults?.keywordAnalysis?.description ||
-                          "No description available"}
-                      </p>
-                    </div>
-                  </>
-                ) : (
-                  <div className="col-span-full text-center text-gray-500 py-8">
-                    <p>No keyword analysis available yet.</p>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* ATS Analysis Breakdown */}
-            <div className="bg-white rounded-2xl shadow-xl p-8">
-              <h3 className="text-xl font-semibold text-gray-900 mb-6 flex items-center">
-                <svg
-                  className="w-6 h-6 text-purple-500 mr-2"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                  />
-                </svg>
-                ATS Score Breakdown
-              </h3>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-6">
-                {/* Keyword Match */}
-                <div className="bg-gray-50 rounded-lg p-4">
-                  <div className="flex justify-between items-center mb-2">
-                    <span className="font-medium text-gray-900">
-                      Keyword Match
-                    </span>
-                    <span
-                      className={`text-lg font-bold ${getATSScoreColor(
-                        analysisResults?.atsAnalysis?.breakdown?.keywordMatch
-                          ?.score || 0
-                      )}`}
-                    >
-                      {analysisResults?.atsAnalysis?.breakdown?.keywordMatch
-                        ?.score || 0}
-                      %
-                    </span>
-                  </div>
-                  <p className="text-sm text-gray-600">
-                    {analysisResults?.atsAnalysis?.breakdown?.keywordMatch
-                      ?.matched || 0}{" "}
-                    of{" "}
-                    {analysisResults?.atsAnalysis?.breakdown?.keywordMatch
-                      ?.total || 0}{" "}
-                    keywords found
-                  </p>
-                  <div className="w-full bg-gray-200 rounded-full h-2 mt-2">
-                    <div
-                      className={`h-2 rounded-full ${getATSScoreBgColor(
-                        analysisResults?.atsAnalysis?.breakdown?.keywordMatch
-                          ?.score || 0
-                      )
-                        .replace("bg-", "bg-")
-                        .replace("-100", "-500")}`}
-                      style={{
-                        width: `${
-                          analysisResults?.atsAnalysis?.breakdown?.keywordMatch
-                            ?.score || 0
-                        }%`,
-                      }}
-                    ></div>
-                  </div>
-                </div>
-
-                {/* Experience Match: atsAnalysis.breakdown.experienceMatch
-                    or top-level experienceAnalysis (score, yearsRequired, yearsFound) */}
-                <AtsBreakdownCard
-                  title="Experience"
-                  score={
-                    analysisResults?.atsAnalysis?.breakdown?.experienceMatch
-                      ?.score
-                  }
-                  subtitle={formatExperienceDetail(
-                    analysisResults?.atsAnalysis?.breakdown?.experienceMatch
-                  )}
-                  getScoreColor={getATSScoreColor}
-                  getScoreBgColor={getATSScoreBgColor}
-                />
-
-                {/* Education is not returned by analyze-match unless explicitly scored */}
-                <AtsBreakdownCard
-                  title="Education"
-                  score={
-                    analysisResults?.atsAnalysis?.breakdown?.educationMatch
-                      ?.score
-                  }
-                  subtitle={
-                    typeof analysisResults?.atsAnalysis?.breakdown
-                      ?.educationMatch?.score === "number"
-                      ? "Degree and certification match"
-                      : "N/A"
-                  }
-                  getScoreColor={getATSScoreColor}
-                  getScoreBgColor={getATSScoreBgColor}
-                />
-
-                {/* Format is not returned by analyze-match unless explicitly scored */}
-                <AtsBreakdownCard
-                  title="Format"
-                  score={analysisResults?.atsAnalysis?.breakdown?.format?.score}
-                  subtitle={
-                    typeof analysisResults?.atsAnalysis?.breakdown?.format
-                      ?.score === "number"
-                      ? "ATS-friendly structure"
-                      : "N/A"
-                  }
-                  getScoreColor={getATSScoreColor}
-                  getScoreBgColor={getATSScoreBgColor}
-                />
-
-                {/* Content Quality: atsAnalysis.breakdown.contentQuality
-                    or top-level contentQualityAnalysis.score */}
-                <AtsBreakdownCard
-                  title="Content Quality"
-                  score={
-                    analysisResults?.atsAnalysis?.breakdown?.contentQuality
-                      ?.score
-                  }
-                  subtitle={
-                    typeof analysisResults?.atsAnalysis?.breakdown
-                      ?.contentQuality?.score === "number"
-                      ? "Achievements and action verbs"
-                      : "N/A"
-                  }
-                  getScoreColor={getATSScoreColor}
-                  getScoreBgColor={getATSScoreBgColor}
-                />
-              </div>
-
-              {/* ATS Recommendations */}
-              {analysisResults?.atsAnalysis?.recommendations &&
-                analysisResults?.atsAnalysis?.recommendations.length > 0 && (
-                  <div className="mt-6">
-                    <h4 className="text-lg font-semibold text-gray-900 mb-4">
-                      ATS Optimization Recommendations
-                    </h4>
-                    <div className="space-y-3">
-                      {analysisResults?.atsAnalysis?.recommendations.map(
-                        (rec, index) => (
-                          <div
-                            key={index}
-                            className={`p-4 rounded-lg border-l-4 ${
-                              rec.type === "critical"
-                                ? "bg-red-50 border-red-400"
-                                : rec.type === "important"
-                                ? "bg-yellow-50 border-yellow-400"
-                                : "bg-blue-50 border-blue-400"
-                            }`}
-                          >
-                            <div className="flex items-start">
-                              <div className="flex-shrink-0">
-                                {rec.type === "critical" ? (
-                                  <svg
-                                    className="w-5 h-5 text-red-400"
-                                    fill="currentColor"
-                                    viewBox="0 0 20 20"
-                                  >
-                                    <path
-                                      fillRule="evenodd"
-                                      d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z"
-                                      clipRule="evenodd"
-                                    />
-                                  </svg>
-                                ) : rec.type === "important" ? (
-                                  <svg
-                                    className="w-5 h-5 text-yellow-400"
-                                    fill="currentColor"
-                                    viewBox="0 0 20 20"
-                                  >
-                                    <path
-                                      fillRule="evenodd"
-                                      d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z"
-                                      clipRule="evenodd"
-                                    />
-                                  </svg>
-                                ) : (
-                                  <svg
-                                    className="w-5 h-5 text-blue-400"
-                                    fill="currentColor"
-                                    viewBox="0 0 20 20"
-                                  >
-                                    <path
-                                      fillRule="evenodd"
-                                      d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z"
-                                      clipRule="evenodd"
-                                    />
-                                  </svg>
-                                )}
-                              </div>
-                              <div className="ml-3">
-                                <div className="flex items-center">
-                                  <span
-                                    className={`text-sm font-medium ${
-                                      rec.type === "critical"
-                                        ? "text-red-800"
-                                        : rec.type === "important"
-                                        ? "text-yellow-800"
-                                        : "text-blue-800"
-                                    }`}
-                                  >
-                                    {rec.title}
-                                  </span>
-                                  <span
-                                    className={`ml-2 px-2 py-1 text-xs font-medium rounded-full ${
-                                      rec.impact === "High"
-                                        ? "bg-red-100 text-red-800"
-                                        : rec.impact === "Medium"
-                                        ? "bg-yellow-100 text-yellow-800"
-                                        : "bg-green-100 text-green-800"
-                                    }`}
-                                  >
-                                    {rec.impact} Impact
-                                  </span>
-                                </div>
-                                <p
-                                  className={`mt-1 text-sm ${
-                                    rec.type === "critical"
-                                      ? "text-red-700"
-                                      : rec.type === "important"
-                                      ? "text-yellow-700"
-                                      : "text-blue-700"
-                                  }`}
-                                >
-                                  {rec.description}
-                                </p>
-                              </div>
-                            </div>
-                          </div>
-                        )
-                      )}
-                    </div>
-                  </div>
-                )}
-            </div>
-
-            {/* New Analysis Button */}
-            <div className="flex justify-center">
-              <button
-                onClick={() => {
-                  setAnalysisData({
-                    isAnalyzing: false,
-                    analysisProgress: 0,
-                    analysisComplete: false,
-                  });
-                  setAnalysisResults(EMPTY_ANALYSIS_RESULTS);
-                }}
-                className="bg-orange-600 hover:bg-orange-700 text-white font-semibold py-3 px-8 rounded-lg transition-colors duration-200 transform hover:scale-105 shadow-lg hover:shadow-xl"
-              >
-                Start New Analysis
-              </button>
             </div>
           </div>
         )}

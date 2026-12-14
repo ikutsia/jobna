@@ -1,27 +1,22 @@
-const { GoogleGenerativeAI } = require("@google/generative-ai");
+const crypto = require("crypto");
 const { getAdmin, getBearerToken } = require("./_shared/firebaseAdmin");
+const { analyzeMatch, PROMPT_VERSION } = require("./_shared/matchAnalysis");
 
-const MODEL_NAME = "gemini-2.5-flash-lite";
+// The model can be changed in Netlify's environment variables without a
+// code change.
+const DEFAULT_MODEL = "gemini-2.5-flash-lite";
 const MONTHLY_LIMIT = 30;
 const MAX_TEXT_LENGTH = 30000;
-// Analysis counts live in their own collection so that only this server
-// function can change them (users can write their own users/{uid} document).
+// Netlify stops a function after 10 seconds unless the site's limit is raised.
+const GEMINI_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 9000;
+
+// Both collections are server-only: no Firestore rule lets a browser read or
+// write them.
 const USAGE_COLLECTION = "analysis_usage";
+const RESULTS_COLLECTION = "analysis_results";
 
 const ALLOWED_ORIGINS = ["https://jobna.app", "https://www.jobna.app"];
 const DEV_ORIGINS = ["http://localhost:3000", "http://localhost:8888"];
-
-let geminiModel = null;
-function getModel() {
-  if (!process.env.GEMINI_API_KEY) {
-    throw new Error("GEMINI_API_KEY is not set");
-  }
-  if (!geminiModel) {
-    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-    geminiModel = genAI.getGenerativeModel({ model: MODEL_NAME });
-  }
-  return geminiModel;
-}
 
 function isAllowedOrigin(origin) {
   if (ALLOWED_ORIGINS.includes(origin)) return true;
@@ -99,6 +94,14 @@ async function refundAnalysis(firebaseAdmin, uid) {
   } catch (error) {
     console.error("Usage refund failed:", error.message);
   }
+}
+
+// One saved report per user, CV, job description, model and prompt version.
+function resultId(uid, model, cvText, jdText) {
+  return crypto
+    .createHash("sha256")
+    .update([uid, PROMPT_VERSION, model, cvText, jdText].join("\u0000"))
+    .digest("hex");
 }
 
 exports.handler = async (event) => {
@@ -187,6 +190,30 @@ exports.handler = async (event) => {
     });
   }
 
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    console.error("GEMINI_API_KEY is not set");
+    return respond(500, {
+      success: false,
+      error: "The analysis service is not configured. Please contact support.",
+    });
+  }
+  const model = process.env.GEMINI_MODEL || DEFAULT_MODEL;
+  const db = firebaseAdmin.firestore();
+
+  // The same CV and job description again: return the saved report, free.
+  const savedRef = db
+    .collection(RESULTS_COLLECTION)
+    .doc(resultId(uid, model, cvText, jdText));
+  try {
+    const saved = await savedRef.get();
+    if (saved.exists && saved.data()?.report) {
+      return respond(200, { success: true, data: saved.data().report, reused: true });
+    }
+  } catch (error) {
+    console.error("Saved result lookup failed:", error.message);
+  }
+
   let used;
   try {
     used = await reserveAnalysis(firebaseAdmin, uid);
@@ -205,309 +232,64 @@ exports.handler = async (event) => {
     });
   }
 
-  console.log("Analysis started", {
-    cvLength: cvText.length,
-    jdLength: jdText.length,
-    usedThisMonth: used,
-  });
-
+  let result;
   try {
-    const analysisResult = await performAIAnalysis(getModel(), cvText, jdText);
-    const hasScore =
-      typeof analysisResult?.matchScore === "number" ||
-      typeof analysisResult?.atsAnalysis?.overallScore === "number" ||
-      typeof analysisResult?.keywordAnalysis?.score === "number";
-
-    if (!hasScore) {
-      await refundAnalysis(firebaseAdmin, uid);
-      return respond(200, { success: false, error: "Analysis Failed" });
-    }
-
-    return respond(200, {
-      success: true,
-      data: analysisResult,
-      usage: { used, limit: MONTHLY_LIMIT, remaining: MONTHLY_LIMIT - used },
+    result = await analyzeMatch({
+      apiKey,
+      model,
+      cvText,
+      jdText,
+      timeoutMs: GEMINI_TIMEOUT_MS,
     });
   } catch (error) {
     await refundAnalysis(firebaseAdmin, uid);
-    const message = String(error?.message || "");
-    console.error("AI analysis failed:", message);
+    console.error("Analysis failed:", error.code, error.message);
 
-    if (message === "AI output parse error") {
-      return respond(200, {
-        success: false,
-        error: "The AI returned an unreadable answer. Please try again.",
-      });
-    }
-    if (message.includes("GEMINI_API_KEY") || message.includes("API key")) {
-      return respond(500, {
-        success: false,
-        error: "The analysis service is not configured. Please contact support.",
-      });
-    }
-    if (message.includes("429") || message.toLowerCase().includes("quota")) {
-      return respond(503, {
-        success: false,
-        error: "The analysis service is busy. Please try again in a few minutes.",
-      });
-    }
-    return respond(500, {
+    const messages = {
+      TIMEOUT: "The analysis took too long. Please try again.",
+      BUSY: "The analysis service is busy. Please try again in a few minutes.",
+      BAD_OUTPUT: "The AI returned an unreadable answer. Please try again.",
+      CONFIG: "The analysis service is not configured. Please contact support.",
+    };
+    return respond(error.code === "BUSY" ? 503 : 500, {
       success: false,
-      error: "The analysis could not be completed. Please try again.",
+      error:
+        messages[error.code] ||
+        "The analysis could not be completed. Please try again.",
     });
   }
+
+  // Lengths and numbers only: never the CV, the job or the report text.
+  console.log("Analysis done", {
+    model,
+    cvLength: cvText.length,
+    jdLength: jdText.length,
+    ms: result.ms,
+    attempts: result.attempts,
+    inputTokens: result.usage.inputTokens,
+    outputTokens: result.usage.outputTokens,
+    usedThisMonth: used,
+  });
+
+  const report = {
+    ...result.report,
+    model,
+    analyzedAt: new Date().toISOString(),
+  };
+
+  try {
+    await savedRef.set({
+      userId: uid,
+      report,
+      createdAt: firebaseAdmin.firestore.FieldValue.serverTimestamp(),
+    });
+  } catch (error) {
+    console.error("Saving result failed:", error.message);
+  }
+
+  return respond(200, {
+    success: true,
+    data: report,
+    usage: { used, limit: MONTHLY_LIMIT, remaining: MONTHLY_LIMIT - used },
+  });
 };
-
-async function generateText(model, prompt) {
-  const result = await model.generateContent(prompt);
-  const response = await result.response;
-  return response.text();
-}
-
-// Parses Gemini's JSON answer. Never logs the answer itself: it is built
-// from the user's CV.
-function parseJsonResponse(text) {
-  const candidates = [
-    text?.match(/\{[\s\S]*\}/)?.[0],
-    text?.match(/```json\s*(\{[\s\S]*?\})\s*```/)?.[1],
-  ].filter(Boolean);
-
-  for (const candidate of candidates) {
-    try {
-      return JSON.parse(candidate);
-    } catch {
-      // try the next candidate
-    }
-  }
-
-  console.error("AI output parse error, answer length:", text?.length || 0);
-  throw new Error("AI output parse error");
-}
-
-// AI-powered analysis using Gemini. Replaced in Phase 2.
-async function performAIAnalysis(model, cvText, jdText) {
-  const keywordPrompt = `Extract and compare ALL relevant technical and professional keywords from both the CV and Job Description. Be comprehensive - include all important terms, skills, technologies, and qualifications. There are NO limits on the number of keywords.
-
-CV: ${cvText}
-Job Description: ${jdText}
-
-IMPORTANT: Return ONLY valid JSON. Do not include any text before or after the JSON. Start with { and end with }.
-
-{
-  "jobKeywords": ["keyword1", "keyword2", "keyword3", "..."],
-  "cvKeywords": ["keyword1", "keyword2", "keyword3", "..."],
-  "matchedKeywords": ["keyword1", "keyword2", "..."],
-  "missingKeywords": ["keyword1", "keyword2", "..."],
-  "matchPercentage": 75
-}`;
-
-  const experiencePrompt = `Analyze the experience match between this CV and job description. Extract years of experience and assess quality.
-
-CV: ${cvText}
-Job Description: ${jdText}
-
-CRITICAL: Return ONLY valid JSON. No explanations, no markdown, no code blocks. Just pure JSON starting with { and ending with }.
-
-{
-  "experienceAnalysis": {
-    "score": 75,
-    "yearsRequired": 3,
-    "yearsFound": 5,
-    "quality": "Good experience in relevant field",
-    "relevance": "Experience matches job requirements well",
-    "specificMismatches": [],
-    "overallAssessment": "Candidate has adequate experience for the role"
-  }
-}`;
-
-  const contentPrompt = `Assess the CV content quality. Look for achievements, action verbs, and professional tone.
-
-CV: ${cvText}
-
-CRITICAL: Return ONLY valid JSON. No explanations, no markdown, no code blocks. Just pure JSON starting with { and ending with }.
-
-{
-  "contentQuality": {
-    "score": 70,
-    "achievements": "Good use of quantified achievements",
-    "actionVerbs": "Effective action verb usage",
-    "professionalTone": "Professional and clear language",
-    "suggestions": ["Add more specific metrics", "Include more action verbs"],
-    "geminiAnalysis": "Analysis completed successfully"
-  }
-}`;
-
-  const keywordText = await generateText(model, keywordPrompt);
-
-  let experienceText = null;
-  try {
-    experienceText = await generateText(model, experiencePrompt);
-  } catch (error) {
-    console.error("Experience analysis failed:", error.message);
-  }
-
-  let contentText = null;
-  try {
-    contentText = await generateText(model, contentPrompt);
-  } catch (error) {
-    console.error("Content quality analysis failed:", error.message);
-  }
-
-  const keywordAnalysis = parseJsonResponse(keywordText);
-  const experienceAnalysis = experienceText
-    ? parseJsonResponse(experienceText)
-    : { experienceAnalysis: {} };
-  const contentQualityAnalysis = contentText
-    ? parseJsonResponse(contentText)
-    : { contentQuality: {} };
-
-  const uniqueTerms = (items) => {
-    const seen = new Set();
-    const unique = [];
-    (Array.isArray(items) ? items : []).forEach((item) => {
-      const label = String(item ?? "").trim();
-      const key = label.toLowerCase();
-      if (!key || seen.has(key)) return;
-      seen.add(key);
-      unique.push(label);
-    });
-    return unique;
-  };
-
-  const jobKeywords = uniqueTerms(keywordAnalysis.jobKeywords);
-  const matchedKeywords = uniqueTerms(keywordAnalysis.matchedKeywords);
-  const missingKeywords = uniqueTerms(keywordAnalysis.missingKeywords);
-  const totalKeywords = jobKeywords.length;
-  const foundCount =
-    totalKeywords > 0
-      ? Math.min(matchedKeywords.length, totalKeywords)
-      : matchedKeywords.length;
-  const matchPercentage =
-    totalKeywords > 0
-      ? Math.round((foundCount / totalKeywords) * 100)
-      : keywordAnalysis.matchPercentage || 0;
-
-  const scores = [
-    matchPercentage || 0,
-    experienceAnalysis.experienceAnalysis?.score || 0,
-    contentQualityAnalysis.contentQuality?.score || 0,
-  ].filter((score) => score > 0);
-
-  const overallScore =
-    scores.length > 0
-      ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length)
-      : 0;
-
-  let grade = "F";
-  if (overallScore >= 90) grade = "A+";
-  else if (overallScore >= 85) grade = "A";
-  else if (overallScore >= 80) grade = "A-";
-  else if (overallScore >= 75) grade = "B+";
-  else if (overallScore >= 70) grade = "B";
-  else if (overallScore >= 65) grade = "B-";
-  else if (overallScore >= 60) grade = "C+";
-  else if (overallScore >= 55) grade = "C";
-  else if (overallScore >= 50) grade = "C-";
-  else if (overallScore >= 45) grade = "D+";
-  else if (overallScore >= 40) grade = "D";
-  else if (overallScore >= 35) grade = "D-";
-
-  const recommendations = [];
-  if (matchPercentage < 70) {
-    recommendations.push({
-      type: "important",
-      title: "Improve Keyword Matching",
-      description:
-        "Include more relevant keywords from the job description to increase your ATS compatibility score.",
-      impact: "High",
-    });
-  }
-  if (experienceAnalysis.experienceAnalysis?.score < 70) {
-    recommendations.push({
-      type: "critical",
-      title: "Address Experience Gaps",
-      description:
-        "Highlight more relevant experience or address missing requirements to better match the job description.",
-      impact: "High",
-    });
-  }
-  if (contentQualityAnalysis.contentQuality?.score < 70) {
-    recommendations.push({
-      type: "important",
-      title: "Enhance Content Quality",
-      description:
-        "Improve content quality with quantified achievements and strong action verbs to make your CV more compelling.",
-      impact: "Medium",
-    });
-  }
-
-  const suggestions = contentQualityAnalysis.contentQuality?.suggestions;
-  if (Array.isArray(suggestions)) {
-    suggestions.forEach((suggestion, index) => {
-      recommendations.push({
-        type: "important",
-        title: `Content Improvement ${index + 1}`,
-        description: suggestion,
-        impact: "Medium",
-      });
-    });
-  }
-
-  const exp = experienceAnalysis.experienceAnalysis || {};
-  const cq = contentQualityAnalysis.contentQuality || {};
-  const pickNumber = (value) =>
-    typeof value === "number" && Number.isFinite(value) ? value : undefined;
-
-  return {
-    matchScore: overallScore,
-    skillsMatch: matchedKeywords.slice(0, foundCount),
-    missingSkills: missingKeywords,
-    recommendations,
-    assessment: `Your CV scored ${overallScore}% (Grade: ${grade}) for ATS compatibility. ${
-      overallScore >= 80
-        ? "Excellent! Your CV is well-optimized for ATS systems."
-        : overallScore >= 60
-        ? "Good, but there's room for improvement."
-        : "Your CV needs significant improvements for better ATS compatibility."
-    }`,
-    keywordAnalysis: {
-      score: matchPercentage,
-      found: foundCount,
-      total: totalKeywords,
-      matches: matchedKeywords.slice(0, foundCount),
-      description: `${foundCount} out of ${totalKeywords} keywords found`,
-    },
-    experienceAnalysis: exp,
-    contentQualityAnalysis: cq,
-    atsAnalysis: {
-      overallScore,
-      grade,
-      breakdown: {
-        keywordMatch: {
-          score: matchPercentage,
-          matched: foundCount,
-          total: totalKeywords,
-        },
-        experienceMatch: {
-          score: pickNumber(exp.score),
-          yearsRequired: pickNumber(exp.yearsRequired),
-          yearsFound: pickNumber(exp.yearsFound),
-          candidate: pickNumber(exp.yearsFound),
-          required: pickNumber(exp.yearsRequired),
-          quality: exp.quality,
-          relevance: exp.relevance,
-        },
-        educationMatch: {},
-        format: {},
-        contentQuality: {
-          score: pickNumber(cq.score),
-          achievements: cq.achievements,
-          actionVerbs: cq.actionVerbs,
-        },
-      },
-      recommendations,
-    },
-    modelUsed: MODEL_NAME,
-    analysisTimestamp: new Date().toISOString(),
-  };
-}
