@@ -1,6 +1,10 @@
 const crypto = require("crypto");
 const { getAdmin, getBearerToken } = require("./_shared/firebaseAdmin");
-const { analyzeMatch, PROMPT_VERSION } = require("./_shared/matchAnalysis");
+const {
+  analyzeMatch,
+  AnalysisError,
+  PROMPT_VERSION,
+} = require("./_shared/matchAnalysis");
 
 // The model can be changed in Netlify's environment variables without a
 // code change.
@@ -10,8 +14,17 @@ const DEFAULT_MODEL = "gemini-2.5-flash-lite";
 const DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite";
 const MONTHLY_LIMIT = 30;
 const MAX_TEXT_LENGTH = 30000;
-// Netlify stops a function after 10 seconds unless the site's limit is raised.
-const GEMINI_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 9000;
+// Netlify stops a function after 10 seconds unless the site's limit is
+// raised (then set FUNCTION_TIME_LIMIT_MS to match). The time is measured
+// from the start of the request, and part of it is kept back so the
+// function can still save the report, or refund a failed analysis, before
+// Netlify stops it.
+const FUNCTION_TIME_LIMIT_MS =
+  Number(process.env.FUNCTION_TIME_LIMIT_MS) || 10000;
+const SAFETY_MARGIN_MS = 500;
+const SAVE_RESERVE_MS = 1000;
+// Below this, Gemini cannot realistically answer, so don't start.
+const MIN_GEMINI_MS = 3000;
 
 // Both collections are server-only: no Firestore rule lets a browser read or
 // write them.
@@ -108,6 +121,7 @@ function resultId(uid, model, cvText, jdText) {
 }
 
 exports.handler = async (event) => {
+  const startedAt = Date.now();
   const headers = event.headers || {};
   const origin = headers.origin || headers.Origin || "";
   const cors = corsHeaders(origin);
@@ -239,15 +253,28 @@ exports.handler = async (event) => {
     });
   }
 
+  // Whatever is left of the function's time, minus the save reserve.
+  const geminiBudgetMs =
+    FUNCTION_TIME_LIMIT_MS -
+    SAFETY_MARGIN_MS -
+    SAVE_RESERVE_MS -
+    (Date.now() - startedAt);
+
   let result;
   try {
+    if (geminiBudgetMs < MIN_GEMINI_MS) {
+      throw new AnalysisError(
+        `Only ${geminiBudgetMs} ms left before calling Gemini`,
+        "TIMEOUT"
+      );
+    }
     result = await analyzeMatch({
       apiKey,
       model,
       fallbackModel,
       cvText,
       jdText,
-      timeoutMs: GEMINI_TIMEOUT_MS,
+      timeoutMs: geminiBudgetMs,
     });
   } catch (error) {
     await refundAnalysis(firebaseAdmin, uid);
@@ -281,6 +308,7 @@ exports.handler = async (event) => {
     cvLength: cvText.length,
     jdLength: jdText.length,
     ms: result.ms,
+    totalMs: Date.now() - startedAt,
     attempts: result.attempts,
     inputTokens: result.usage.inputTokens,
     outputTokens: result.usage.outputTokens,
