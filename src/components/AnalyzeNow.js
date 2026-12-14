@@ -207,25 +207,29 @@ function AnalyzeNow() {
         );
       }
 
-      // Analyze match with AI using server-side function
-      const response = await fetch("/.netlify/functions/analyze-match", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          cvText,
-          jdText,
-          userId: user.uid,
-        }),
-      });
+      // The server checks this token and counts the analysis for this user.
+      const idToken = await user.getIdToken();
+
+      let response;
+      try {
+        response = await fetch("/.netlify/functions/analyze-match", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ cvText, jdText }),
+        });
+      } catch {
+        throw new Error(
+          "Network error occurred. Please check your connection and try again."
+        );
+      }
 
       const data = await response.json().catch(() => ({}));
-      console.log("🔍 Analysis Response:", data);
-      console.log("🤖 Model Used:", data.data?.modelUsed);
 
       if (!response.ok || data.success === false) {
-        throw new Error(data.error || data.details || "Analysis Failed");
+        throw new Error(data.error || "Analysis Failed");
       }
 
       const rawResults = data.data;
@@ -250,31 +254,8 @@ function AnalyzeNow() {
     } catch (error) {
       console.error("Analysis error:", error);
 
-      let errorMessage = error.message || "Analysis Failed";
-      if (!errorMessage.toLowerCase().includes("analysis failed")) {
-        errorMessage = `Analysis Failed: ${errorMessage}`;
-      }
-
-      // Handle specific API errors
-      if (error.message.includes("429") || error.message.includes("quota")) {
-        errorMessage =
-          "API quota exceeded. Please check your billing or wait until next month.";
-      } else if (
-        error.message.includes("API key") ||
-        error.message.includes("configuration")
-      ) {
-        errorMessage =
-          "AI service not configured properly. Please contact support to resolve this issue.";
-      } else if (
-        error.message.includes("network") ||
-        error.message.includes("timeout")
-      ) {
-        errorMessage =
-          "Network error occurred. Please check your connection and try again.";
-      } else if (error.message.includes("Gemini API key not configured")) {
-        errorMessage =
-          "AI analysis service is not properly configured. Please contact support.";
-      }
+      // The server returns messages written for the user; show them as-is.
+      const errorMessage = error?.message || "Analysis Failed";
 
       setAnalysisResults(EMPTY_ANALYSIS_RESULTS);
       setAnalysisData({

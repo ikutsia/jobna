@@ -1,4 +1,4 @@
-const admin = require("firebase-admin");
+const { getAdmin, getBearerToken } = require("./_shared/firebaseAdmin");
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -15,27 +15,6 @@ function json(statusCode, body) {
     },
     body: JSON.stringify(body),
   };
-}
-
-function getAdmin() {
-  if (admin.apps.length) {
-    return admin;
-  }
-
-  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
-  if (!raw) {
-    throw new Error("FIREBASE_SERVICE_ACCOUNT_KEY is not set");
-  }
-
-  const credentials = JSON.parse(raw);
-  if (typeof credentials.private_key === "string") {
-    credentials.private_key = credentials.private_key.replace(/\\n/g, "\n");
-  }
-
-  admin.initializeApp({
-    credential: admin.credential.cert(credentials),
-  });
-  return admin;
 }
 
 function parseLastTicketNumber(value) {
@@ -74,9 +53,7 @@ exports.handler = async (event) => {
     return json(400, { success: false, error: "Invalid JSON in request body" });
   }
 
-  const authHeader =
-    event.headers.authorization || event.headers.Authorization || "";
-  const headerToken = authHeader.replace(/^Bearer\s+/i, "").trim();
+  const headerToken = getBearerToken(event);
   const idToken = headerToken || String(payload.idToken || "").trim();
   if (!idToken) {
     return json(401, {

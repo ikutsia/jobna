@@ -1,214 +1,292 @@
-console.log("🔧 MODULE LOADING: Starting analyze-match module...");
+const { GoogleGenerativeAI } = require("@google/generative-ai");
+const { getAdmin, getBearerToken } = require("./_shared/firebaseAdmin");
 
-let genAI, geminiModel;
+const MODEL_NAME = "gemini-2.5-flash-lite";
+const MONTHLY_LIMIT = 30;
+const MAX_TEXT_LENGTH = 30000;
+// Analysis counts live in their own collection so that only this server
+// function can change them (users can write their own users/{uid} document).
+const USAGE_COLLECTION = "analysis_usage";
 
-try {
-  const { GoogleGenerativeAI } = require("@google/generative-ai");
-  console.log("✅ GoogleGenerativeAI imported successfully");
+const ALLOWED_ORIGINS = ["https://jobna.app", "https://www.jobna.app"];
+const DEV_ORIGINS = ["http://localhost:3000", "http://localhost:8888"];
 
-  // Initialize Gemini AI model
-  genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-  geminiModel = genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite" });
-  console.log("✅ Gemini model initialized");
-} catch (error) {
-  console.error("❌ MODULE LOADING ERROR:", error);
-  throw error;
+let geminiModel = null;
+function getModel() {
+  if (!process.env.GEMINI_API_KEY) {
+    throw new Error("GEMINI_API_KEY is not set");
+  }
+  if (!geminiModel) {
+    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+    geminiModel = genAI.getGenerativeModel({ model: MODEL_NAME });
+  }
+  return geminiModel;
 }
 
-exports.handler = async (event, context) => {
-  console.log("🚀 ANALYZE-MATCH FUNCTION CALLED!");
-  console.log("🔍 DEBUG: HTTP Method:", event.httpMethod);
-  console.log("🔍 DEBUG: Event body:", event.body ? "Present" : "Missing");
+function isAllowedOrigin(origin) {
+  if (ALLOWED_ORIGINS.includes(origin)) return true;
+  // `netlify dev` sets NETLIFY_DEV, so local testing keeps working.
+  return process.env.NETLIFY_DEV === "true" && DEV_ORIGINS.includes(origin);
+}
 
-  // Handle CORS
-  if (event.httpMethod === "OPTIONS") {
-    return {
-      statusCode: 200,
-      headers: {
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Headers": "Content-Type",
-        "Access-Control-Allow-Methods": "POST, OPTIONS",
+function corsHeaders(origin) {
+  return {
+    "Access-Control-Allow-Origin": isAllowedOrigin(origin)
+      ? origin
+      : ALLOWED_ORIGINS[1],
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    Vary: "Origin",
+  };
+}
+
+function currentMonthKey() {
+  return new Date().toISOString().slice(0, 7); // YYYY-MM, UTC
+}
+
+function nextMonthLabel() {
+  const now = new Date();
+  const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  return next.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+  });
+}
+
+class LimitReachedError extends Error {}
+
+// Counts this analysis before Gemini is called, inside a transaction, so
+// parallel requests cannot go over the limit. Returns the new count.
+async function reserveAnalysis(firebaseAdmin, uid) {
+  const db = firebaseAdmin.firestore();
+  const ref = db.collection(USAGE_COLLECTION).doc(uid);
+  const month = currentMonthKey();
+
+  return db.runTransaction(async (transaction) => {
+    const snap = await transaction.get(ref);
+    const used = Number(snap.data()?.months?.[month]) || 0;
+    if (used >= MONTHLY_LIMIT) {
+      throw new LimitReachedError();
+    }
+    transaction.set(
+      ref,
+      {
+        months: { [month]: used + 1 },
+        updatedAt: firebaseAdmin.firestore.FieldValue.serverTimestamp(),
       },
-      body: "",
-    };
+      { merge: true }
+    );
+    return used + 1;
+  });
+}
+
+// A failed analysis does not count against the monthly limit.
+async function refundAnalysis(firebaseAdmin, uid) {
+  try {
+    const db = firebaseAdmin.firestore();
+    await db
+      .collection(USAGE_COLLECTION)
+      .doc(uid)
+      .set(
+        {
+          months: {
+            [currentMonthKey()]: firebaseAdmin.firestore.FieldValue.increment(-1),
+          },
+        },
+        { merge: true }
+      );
+  } catch (error) {
+    console.error("Usage refund failed:", error.message);
+  }
+}
+
+exports.handler = async (event) => {
+  const headers = event.headers || {};
+  const origin = headers.origin || headers.Origin || "";
+  const cors = corsHeaders(origin);
+  const respond = (statusCode, body) => ({
+    statusCode,
+    headers: { ...cors, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+  if (event.httpMethod === "OPTIONS") {
+    return { statusCode: 200, headers: cors, body: "" };
   }
 
   if (event.httpMethod !== "POST") {
-    return {
-      statusCode: 405,
-      headers: {
-        "Access-Control-Allow-Origin": "*",
-      },
-      body: JSON.stringify({ error: "Method Not Allowed" }),
-    };
+    return respond(405, { success: false, error: "Method Not Allowed" });
   }
 
+  // Browsers always send Origin on a POST. Requests from other websites are
+  // refused; requests with no Origin still need a valid sign-in below.
+  if (origin && !isAllowedOrigin(origin)) {
+    return respond(403, { success: false, error: "Origin not allowed" });
+  }
+
+  const idToken = getBearerToken(event);
+  if (!idToken) {
+    return respond(401, {
+      success: false,
+      error: "Please log in to analyze your CV and job description.",
+    });
+  }
+
+  let firebaseAdmin;
   try {
-    console.log("🔍 DEBUG: Parsing request body...");
-    let cvText, jdText, userId;
-
-    try {
-      const parsedBody = JSON.parse(event.body);
-      cvText = parsedBody.cvText;
-      jdText = parsedBody.jdText;
-      userId = parsedBody.userId;
-    } catch (parseError) {
-      console.error("❌ JSON parsing failed:", parseError);
-      return {
-        statusCode: 400,
-        headers: {
-          "Access-Control-Allow-Origin": "*",
-        },
-        body: JSON.stringify({ error: "Invalid JSON in request body" }),
-      };
-    }
-
-    console.log("🔍 DEBUG: Request data:", {
-      cvTextLength: cvText?.length || 0,
-      jdTextLength: jdText?.length || 0,
-      userId: userId?.substring(0, 8) + "...",
+    firebaseAdmin = getAdmin();
+  } catch (error) {
+    console.error("Firebase Admin init failed:", error.message);
+    return respond(500, {
+      success: false,
+      error: "The analysis service is not configured. Please contact support.",
     });
+  }
 
-    console.log("API Request Payload:", {
-      resumeText: cvText,
-      jobDescription: jdText,
+  let uid;
+  try {
+    const decoded = await firebaseAdmin.auth().verifyIdToken(idToken);
+    uid = decoded.uid;
+  } catch (error) {
+    return respond(401, {
+      success: false,
+      error: "Your sign-in has expired. Please log in again.",
     });
+  }
 
-    if (!cvText || !jdText || !userId) {
-      return {
-        statusCode: 400,
-        headers: {
-          "Access-Control-Allow-Origin": "*",
-        },
-        body: JSON.stringify({ error: "Missing required fields" }),
-      };
+  let payload;
+  try {
+    payload = JSON.parse(event.body || "{}");
+  } catch {
+    return respond(400, { success: false, error: "Invalid JSON in request body" });
+  }
+
+  const cvText = typeof payload.cvText === "string" ? payload.cvText.trim() : "";
+  const jdText = typeof payload.jdText === "string" ? payload.jdText.trim() : "";
+
+  if (!cvText || !jdText) {
+    return respond(400, {
+      success: false,
+      error: "Please upload both your CV and the job description.",
+    });
+  }
+
+  const tooLong = [
+    ["Your CV", cvText],
+    ["The job description", jdText],
+  ].find(([, text]) => text.length > MAX_TEXT_LENGTH);
+  if (tooLong) {
+    return respond(400, {
+      success: false,
+      error: `${tooLong[0]} is too long (${tooLong[1].length.toLocaleString(
+        "en-US"
+      )} characters). The maximum is ${MAX_TEXT_LENGTH.toLocaleString(
+        "en-US"
+      )}.`,
+    });
+  }
+
+  let used;
+  try {
+    used = await reserveAnalysis(firebaseAdmin, uid);
+  } catch (error) {
+    if (error instanceof LimitReachedError) {
+      return respond(429, {
+        success: false,
+        code: "LIMIT_REACHED",
+        error: `You have used all ${MONTHLY_LIMIT} analyses for this month. Your limit resets on ${nextMonthLabel()}.`,
+      });
     }
+    console.error("Usage check failed:", error.message);
+    return respond(500, {
+      success: false,
+      error: "Could not start the analysis. Please try again.",
+    });
+  }
 
-    // Debug: Check if Gemini API key is available
-    console.log(
-      "🔍 DEBUG: GEMINI_API_KEY available:",
-      !!process.env.GEMINI_API_KEY
-    );
-    console.log(
-      "🔍 DEBUG: GEMINI_API_KEY length:",
-      process.env.GEMINI_API_KEY?.length || 0
-    );
+  console.log("Analysis started", {
+    cvLength: cvText.length,
+    jdLength: jdText.length,
+    usedThisMonth: used,
+  });
 
-    // AI-powered ATS analysis using Gemini
-    console.log("🤖 Starting AI analysis with Gemini...");
-    console.log("🔍 GEMINI ONLY MODE: Using pure Gemini API (no OpenAI)");
-    console.log(
-      "🔍 GEMINI_API_KEY status:",
-      !!process.env.GEMINI_API_KEY ? "✅ Available" : "❌ Missing"
-    );
-
-    // TEST_MODE removed - always use real Gemini analysis
-
-    // Perform comprehensive AI analysis with Gemini
-    console.log("🚀 CALLING GEMINI API FOR REAL ANALYSIS...");
-    const analysisResult = await performAIAnalysis(cvText, jdText);
+  try {
+    const analysisResult = await performAIAnalysis(getModel(), cvText, jdText);
     const hasScore =
       typeof analysisResult?.matchScore === "number" ||
       typeof analysisResult?.atsAnalysis?.overallScore === "number" ||
       typeof analysisResult?.keywordAnalysis?.score === "number";
 
     if (!hasScore) {
-      return {
-        statusCode: 200,
-        headers: {
-          "Access-Control-Allow-Origin": "*",
-        },
-        body: JSON.stringify({
-          success: false,
-          error: "Analysis Failed",
-        }),
-      };
+      await refundAnalysis(firebaseAdmin, uid);
+      return respond(200, { success: false, error: "Analysis Failed" });
     }
 
-    return {
-      statusCode: 200,
-      headers: {
-        "Access-Control-Allow-Origin": "*",
-      },
-      body: JSON.stringify({
-        success: true,
-        data: analysisResult,
-        tokensUsed: 0,
-      }),
-    };
+    return respond(200, {
+      success: true,
+      data: analysisResult,
+      usage: { used, limit: MONTHLY_LIMIT, remaining: MONTHLY_LIMIT - used },
+    });
   } catch (error) {
-    console.error("AI Analysis error:", error);
+    await refundAnalysis(firebaseAdmin, uid);
+    const message = String(error?.message || "");
+    console.error("AI analysis failed:", message);
 
-    if (error.message === "AI output parse error") {
-      return {
-        statusCode: 200,
-        headers: {
-          "Access-Control-Allow-Origin": "*",
-        },
-        body: JSON.stringify({
-          success: false,
-          error: "AI output parse error",
-        }),
-      };
-    }
-
-    // Provide more specific error messages
-    let errorMessage = "Internal server error";
-    let details = error.message;
-
-    if (error.message.includes("API key") || !process.env.GEMINI_API_KEY) {
-      errorMessage = "Gemini API key not configured. Please contact support.";
-      details =
-        "The GEMINI_API_KEY environment variable is missing or invalid.";
-    } else if (
-      error.message.includes("quota") ||
-      error.message.includes("limit")
-    ) {
-      errorMessage = "API quota exceeded. Please try again later.";
-      details = "The API service has reached its usage limit.";
-    } else if (
-      error.message.includes("network") ||
-      error.message.includes("timeout")
-    ) {
-      errorMessage =
-        "Network error. Please check your connection and try again.";
-      details = "Unable to connect to the AI service.";
-    }
-
-    return {
-      statusCode: 500,
-      headers: {
-        "Access-Control-Allow-Origin": "*",
-      },
-      body: JSON.stringify({
+    if (message === "AI output parse error") {
+      return respond(200, {
         success: false,
-        error: errorMessage,
-        details: details,
-        timestamp: new Date().toISOString(),
-      }),
-    };
+        error: "The AI returned an unreadable answer. Please try again.",
+      });
+    }
+    if (message.includes("GEMINI_API_KEY") || message.includes("API key")) {
+      return respond(500, {
+        success: false,
+        error: "The analysis service is not configured. Please contact support.",
+      });
+    }
+    if (message.includes("429") || message.toLowerCase().includes("quota")) {
+      return respond(503, {
+        success: false,
+        error: "The analysis service is busy. Please try again in a few minutes.",
+      });
+    }
+    return respond(500, {
+      success: false,
+      error: "The analysis could not be completed. Please try again.",
+    });
   }
 };
 
-// AI-powered analysis function using Gemini
-async function performAIAnalysis(cvText, jdText) {
-  console.log("🤖 Starting AI analysis with Gemini...");
+async function generateText(model, prompt) {
+  const result = await model.generateContent(prompt);
+  const response = await result.response;
+  return response.text();
+}
 
-  // CRITICAL: Check API key before attempting any analysis
-  if (!process.env.GEMINI_API_KEY) {
-    console.error("❌ GEMINI_API_KEY is missing!");
-    throw new Error(
-      "GEMINI_API_KEY environment variable is not set. Please configure it in Netlify environment variables."
-    );
+// Parses Gemini's JSON answer. Never logs the answer itself: it is built
+// from the user's CV.
+function parseJsonResponse(text) {
+  const candidates = [
+    text?.match(/\{[\s\S]*\}/)?.[0],
+    text?.match(/```json\s*(\{[\s\S]*?\})\s*```/)?.[1],
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      // try the next candidate
+    }
   }
 
-  console.log(
-    "✅ GEMINI_API_KEY found, length:",
-    process.env.GEMINI_API_KEY.length
-  );
-  try {
-    // Comprehensive keyword analysis
-    const keywordPrompt = `Extract and compare ALL relevant technical and professional keywords from both the CV and Job Description. Be comprehensive - include all important terms, skills, technologies, and qualifications. There are NO limits on the number of keywords.
+  console.error("AI output parse error, answer length:", text?.length || 0);
+  throw new Error("AI output parse error");
+}
+
+// AI-powered analysis using Gemini. Replaced in Phase 2.
+async function performAIAnalysis(model, cvText, jdText) {
+  const keywordPrompt = `Extract and compare ALL relevant technical and professional keywords from both the CV and Job Description. Be comprehensive - include all important terms, skills, technologies, and qualifications. There are NO limits on the number of keywords.
 
 CV: ${cvText}
 Job Description: ${jdText}
@@ -223,23 +301,7 @@ IMPORTANT: Return ONLY valid JSON. Do not include any text before or after the J
   "matchPercentage": 75
 }`;
 
-    console.log("📝 Analyzing keywords...");
-    let keywordText;
-    try {
-      const keywordResult = await geminiModel.generateContent(keywordPrompt);
-      const keywordResponse = await keywordResult.response;
-      keywordText = keywordResponse.text();
-      console.log(
-        "🔍 DEBUG: Keyword analysis response length:",
-        keywordText?.length || 0
-      );
-    } catch (error) {
-      console.error("❌ Keyword analysis failed:", error);
-      throw error;
-    }
-
-    // Experience analysis
-    const experiencePrompt = `Analyze the experience match between this CV and job description. Extract years of experience and assess quality.
+  const experiencePrompt = `Analyze the experience match between this CV and job description. Extract years of experience and assess quality.
 
 CV: ${cvText}
 Job Description: ${jdText}
@@ -258,29 +320,7 @@ CRITICAL: Return ONLY valid JSON. No explanations, no markdown, no code blocks. 
   }
 }`;
 
-    console.log("🧠 Analyzing experience...");
-    let experienceText;
-    try {
-      const experienceResult = await geminiModel.generateContent(
-        experiencePrompt
-      );
-      const experienceResponse = await experienceResult.response;
-      experienceText = experienceResponse.text();
-      console.log(
-        "🔍 DEBUG: Experience analysis response length:",
-        experienceText?.length || 0
-      );
-      console.log(
-        "🔍 DEBUG: Experience response preview:",
-        experienceText?.substring(0, 200)
-      );
-    } catch (error) {
-      console.error("❌ Experience analysis failed:", error);
-      experienceText = null;
-    }
-
-    // Content quality analysis
-    const contentPrompt = `Assess the CV content quality. Look for achievements, action verbs, and professional tone.
+  const contentPrompt = `Assess the CV content quality. Look for achievements, action verbs, and professional tone.
 
 CV: ${cvText}
 
@@ -297,247 +337,177 @@ CRITICAL: Return ONLY valid JSON. No explanations, no markdown, no code blocks. 
   }
 }`;
 
-    console.log("📊 Analyzing content quality...");
-    let contentText;
-    try {
-      const contentResult = await geminiModel.generateContent(contentPrompt);
-      const contentResponse = await contentResult.response;
-      contentText = contentResponse.text();
-      console.log(
-        "🔍 DEBUG: Content quality analysis response length:",
-        contentText?.length || 0
-      );
-      console.log(
-        "🔍 DEBUG: Content quality response preview:",
-        contentText?.substring(0, 200)
-      );
-    } catch (error) {
-      console.error("❌ Content quality analysis failed:", error);
-      contentText = null;
-    }
+  const keywordText = await generateText(model, keywordPrompt);
 
-    // Parse responses; invalid Gemini output must fail the request
-    const parseJsonResponse = (text) => {
-      try {
-        console.log("🔍 DEBUG: Parsing text:", text?.substring(0, 200) + "...");
+  let experienceText = null;
+  try {
+    experienceText = await generateText(model, experiencePrompt);
+  } catch (error) {
+    console.error("Experience analysis failed:", error.message);
+  }
 
-        const directMatch = text?.match(/\{[\s\S]*\}/);
-        if (directMatch) {
-          return JSON.parse(directMatch[0]);
-        }
+  let contentText = null;
+  try {
+    contentText = await generateText(model, contentPrompt);
+  } catch (error) {
+    console.error("Content quality analysis failed:", error.message);
+  }
 
-        const codeBlockMatch = text?.match(/```json\s*(\{[\s\S]*?\})\s*```/);
-        if (codeBlockMatch) {
-          return JSON.parse(codeBlockMatch[1]);
-        }
+  const keywordAnalysis = parseJsonResponse(keywordText);
+  const experienceAnalysis = experienceText
+    ? parseJsonResponse(experienceText)
+    : { experienceAnalysis: {} };
+  const contentQualityAnalysis = contentText
+    ? parseJsonResponse(contentText)
+    : { contentQuality: {} };
 
-        const fieldMatch = text?.match(
-          /\{[\s\S]*"(jobKeywords|cvKeywords|experienceAnalysis|contentQuality)"[\s\S]*\}/
-        );
-        if (fieldMatch) {
-          return JSON.parse(fieldMatch[0]);
-        }
-
-        console.error("AI output parse error. Raw Gemini output:", text);
-        throw new Error("AI output parse error");
-      } catch (e) {
-        console.error("AI output parse error. Raw Gemini output:", text);
-        throw new Error("AI output parse error");
-      }
-    };
-
-    console.log("🔍 DEBUG: Parsing keyword analysis...");
-    const keywordAnalysis = parseJsonResponse(keywordText);
-    console.log("🔍 DEBUG: Keyword analysis parsed:", {
-      matchPercentage: keywordAnalysis.matchPercentage,
-      matchedCount: keywordAnalysis.matchedKeywords?.length || 0,
-      totalCount: keywordAnalysis.jobKeywords?.length || 0,
+  const uniqueTerms = (items) => {
+    const seen = new Set();
+    const unique = [];
+    (Array.isArray(items) ? items : []).forEach((item) => {
+      const label = String(item ?? "").trim();
+      const key = label.toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      unique.push(label);
     });
+    return unique;
+  };
 
-    console.log("🔍 DEBUG: Parsing experience analysis...");
-    const experienceAnalysis = experienceText
-      ? parseJsonResponse(experienceText)
-      : { experienceAnalysis: {} };
-    console.log("🔍 DEBUG: Experience analysis parsed:", experienceAnalysis);
+  const jobKeywords = uniqueTerms(keywordAnalysis.jobKeywords);
+  const matchedKeywords = uniqueTerms(keywordAnalysis.matchedKeywords);
+  const missingKeywords = uniqueTerms(keywordAnalysis.missingKeywords);
+  const totalKeywords = jobKeywords.length;
+  const foundCount =
+    totalKeywords > 0
+      ? Math.min(matchedKeywords.length, totalKeywords)
+      : matchedKeywords.length;
+  const matchPercentage =
+    totalKeywords > 0
+      ? Math.round((foundCount / totalKeywords) * 100)
+      : keywordAnalysis.matchPercentage || 0;
 
-    console.log("🔍 DEBUG: Parsing content quality analysis...");
-    const contentQualityAnalysis = contentText
-      ? parseJsonResponse(contentText)
-      : { contentQuality: {} };
-    console.log(
-      "🔍 DEBUG: Content quality analysis parsed:",
-      contentQualityAnalysis
-    );
+  const scores = [
+    matchPercentage || 0,
+    experienceAnalysis.experienceAnalysis?.score || 0,
+    contentQualityAnalysis.contentQuality?.score || 0,
+  ].filter((score) => score > 0);
 
-    const uniqueTerms = (items) => {
-      const seen = new Set();
-      const unique = [];
-      (Array.isArray(items) ? items : []).forEach((item) => {
-        const label = String(item ?? "").trim();
-        const key = label.toLowerCase();
-        if (!key || seen.has(key)) return;
-        seen.add(key);
-        unique.push(label);
-      });
-      return unique;
-    };
+  const overallScore =
+    scores.length > 0
+      ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length)
+      : 0;
 
-    const jobKeywords = uniqueTerms(keywordAnalysis.jobKeywords);
-    const matchedKeywords = uniqueTerms(keywordAnalysis.matchedKeywords);
-    const missingKeywords = uniqueTerms(keywordAnalysis.missingKeywords);
-    const totalKeywords = jobKeywords.length;
-    const foundCount =
-      totalKeywords > 0
-        ? Math.min(matchedKeywords.length, totalKeywords)
-        : matchedKeywords.length;
-    const matchPercentage =
-      totalKeywords > 0
-        ? Math.round((foundCount / totalKeywords) * 100)
-        : keywordAnalysis.matchPercentage || 0;
+  let grade = "F";
+  if (overallScore >= 90) grade = "A+";
+  else if (overallScore >= 85) grade = "A";
+  else if (overallScore >= 80) grade = "A-";
+  else if (overallScore >= 75) grade = "B+";
+  else if (overallScore >= 70) grade = "B";
+  else if (overallScore >= 65) grade = "B-";
+  else if (overallScore >= 60) grade = "C+";
+  else if (overallScore >= 55) grade = "C";
+  else if (overallScore >= 50) grade = "C-";
+  else if (overallScore >= 45) grade = "D+";
+  else if (overallScore >= 40) grade = "D";
+  else if (overallScore >= 35) grade = "D-";
 
-    const scores = [
-      matchPercentage || 0,
-      experienceAnalysis.experienceAnalysis?.score || 0,
-      contentQualityAnalysis.contentQuality?.score || 0,
-    ].filter((score) => score > 0);
+  const recommendations = [];
+  if (matchPercentage < 70) {
+    recommendations.push({
+      type: "important",
+      title: "Improve Keyword Matching",
+      description:
+        "Include more relevant keywords from the job description to increase your ATS compatibility score.",
+      impact: "High",
+    });
+  }
+  if (experienceAnalysis.experienceAnalysis?.score < 70) {
+    recommendations.push({
+      type: "critical",
+      title: "Address Experience Gaps",
+      description:
+        "Highlight more relevant experience or address missing requirements to better match the job description.",
+      impact: "High",
+    });
+  }
+  if (contentQualityAnalysis.contentQuality?.score < 70) {
+    recommendations.push({
+      type: "important",
+      title: "Enhance Content Quality",
+      description:
+        "Improve content quality with quantified achievements and strong action verbs to make your CV more compelling.",
+      impact: "Medium",
+    });
+  }
 
-    const overallScore =
-      scores.length > 0
-        ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length)
-        : 0;
-
-    // Determine grade
-    let grade = "F";
-    if (overallScore >= 90) grade = "A+";
-    else if (overallScore >= 85) grade = "A";
-    else if (overallScore >= 80) grade = "A-";
-    else if (overallScore >= 75) grade = "B+";
-    else if (overallScore >= 70) grade = "B";
-    else if (overallScore >= 65) grade = "B-";
-    else if (overallScore >= 60) grade = "C+";
-    else if (overallScore >= 55) grade = "C";
-    else if (overallScore >= 50) grade = "C-";
-    else if (overallScore >= 45) grade = "D+";
-    else if (overallScore >= 40) grade = "D";
-    else if (overallScore >= 35) grade = "D-";
-
-    // Generate recommendations with proper structure
-    const recommendations = [];
-    if (matchPercentage < 70) {
+  const suggestions = contentQualityAnalysis.contentQuality?.suggestions;
+  if (Array.isArray(suggestions)) {
+    suggestions.forEach((suggestion, index) => {
       recommendations.push({
         type: "important",
-        title: "Improve Keyword Matching",
-        description:
-          "Include more relevant keywords from the job description to increase your ATS compatibility score.",
-        impact: "High",
-      });
-    }
-    if (experienceAnalysis.experienceAnalysis?.score < 70) {
-      recommendations.push({
-        type: "critical",
-        title: "Address Experience Gaps",
-        description:
-          "Highlight more relevant experience or address missing requirements to better match the job description.",
-        impact: "High",
-      });
-    }
-    if (contentQualityAnalysis.contentQuality?.score < 70) {
-      recommendations.push({
-        type: "important",
-        title: "Enhance Content Quality",
-        description:
-          "Improve content quality with quantified achievements and strong action verbs to make your CV more compelling.",
+        title: `Content Improvement ${index + 1}`,
+        description: suggestion,
         impact: "Medium",
       });
-    }
-
-    // Add Gemini-specific recommendations if available
-    if (
-      contentQualityAnalysis.contentQuality?.suggestions &&
-      contentQualityAnalysis.contentQuality.suggestions.length > 0
-    ) {
-      contentQualityAnalysis.contentQuality.suggestions.forEach(
-        (suggestion, index) => {
-          recommendations.push({
-            type: "important",
-            title: `Content Improvement ${index + 1}`,
-            description: suggestion,
-            impact: "Medium",
-          });
-        }
-      );
-    }
-
-    const exp = experienceAnalysis.experienceAnalysis || {};
-    const cq = contentQualityAnalysis.contentQuality || {};
-    const pickNumber = (value) =>
-      typeof value === "number" && Number.isFinite(value) ? value : undefined;
-
-    const analysis = {
-      matchScore: overallScore,
-      skillsMatch: matchedKeywords.slice(0, foundCount),
-      missingSkills: missingKeywords,
-      recommendations: recommendations,
-      assessment: `Your CV scored ${overallScore}% (Grade: ${grade}) for ATS compatibility. ${
-        overallScore >= 80
-          ? "Excellent! Your CV is well-optimized for ATS systems."
-          : overallScore >= 60
-          ? "Good, but there's room for improvement."
-          : "Your CV needs significant improvements for better ATS compatibility."
-      }`,
-      keywordAnalysis: {
-        score: matchPercentage,
-        found: foundCount,
-        total: totalKeywords,
-        matches: matchedKeywords.slice(0, foundCount),
-        description: `${foundCount} out of ${totalKeywords} keywords found`,
-      },
-      experienceAnalysis: exp,
-      contentQualityAnalysis: cq,
-      atsAnalysis: {
-        overallScore,
-        grade,
-        breakdown: {
-          keywordMatch: {
-            score: matchPercentage,
-            matched: foundCount,
-            total: totalKeywords,
-          },
-          experienceMatch: {
-            score: pickNumber(exp.score),
-            yearsRequired: pickNumber(exp.yearsRequired),
-            yearsFound: pickNumber(exp.yearsFound),
-            candidate: pickNumber(exp.yearsFound),
-            required: pickNumber(exp.yearsRequired),
-            quality: exp.quality,
-            relevance: exp.relevance,
-          },
-          educationMatch: {},
-          format: {},
-          contentQuality: {
-            score: pickNumber(cq.score),
-            achievements: cq.achievements,
-            actionVerbs: cq.actionVerbs,
-          },
-        },
-        recommendations,
-      },
-      modelUsed: "Gemini 2.5 Flash Lite (Pure Gemini - No OpenAI)",
-      analysisTimestamp: new Date().toISOString(),
-    };
-
-    console.log("✅ GEMINI AI analysis completed successfully");
-    console.log("🎯 CONFIRMED: Used pure Gemini API (no OpenAI fallback)");
-    console.log("🔍 DEBUG: Final analysis result:", {
-      matchScore: analysis.matchScore,
-      skillsMatchCount: analysis.skillsMatch?.length || 0,
-      missingSkillsCount: analysis.missingSkills?.length || 0,
-      recommendationsCount: analysis.recommendations?.length || 0,
-      atsScore: analysis.atsAnalysis?.overallScore || 0,
     });
-    return analysis;
-  } catch (error) {
-    console.error("AI analysis error:", error);
-    throw error;
   }
+
+  const exp = experienceAnalysis.experienceAnalysis || {};
+  const cq = contentQualityAnalysis.contentQuality || {};
+  const pickNumber = (value) =>
+    typeof value === "number" && Number.isFinite(value) ? value : undefined;
+
+  return {
+    matchScore: overallScore,
+    skillsMatch: matchedKeywords.slice(0, foundCount),
+    missingSkills: missingKeywords,
+    recommendations,
+    assessment: `Your CV scored ${overallScore}% (Grade: ${grade}) for ATS compatibility. ${
+      overallScore >= 80
+        ? "Excellent! Your CV is well-optimized for ATS systems."
+        : overallScore >= 60
+        ? "Good, but there's room for improvement."
+        : "Your CV needs significant improvements for better ATS compatibility."
+    }`,
+    keywordAnalysis: {
+      score: matchPercentage,
+      found: foundCount,
+      total: totalKeywords,
+      matches: matchedKeywords.slice(0, foundCount),
+      description: `${foundCount} out of ${totalKeywords} keywords found`,
+    },
+    experienceAnalysis: exp,
+    contentQualityAnalysis: cq,
+    atsAnalysis: {
+      overallScore,
+      grade,
+      breakdown: {
+        keywordMatch: {
+          score: matchPercentage,
+          matched: foundCount,
+          total: totalKeywords,
+        },
+        experienceMatch: {
+          score: pickNumber(exp.score),
+          yearsRequired: pickNumber(exp.yearsRequired),
+          yearsFound: pickNumber(exp.yearsFound),
+          candidate: pickNumber(exp.yearsFound),
+          required: pickNumber(exp.yearsRequired),
+          quality: exp.quality,
+          relevance: exp.relevance,
+        },
+        educationMatch: {},
+        format: {},
+        contentQuality: {
+          score: pickNumber(cq.score),
+          achievements: cq.achievements,
+          actionVerbs: cq.actionVerbs,
+        },
+      },
+      recommendations,
+    },
+    modelUsed: MODEL_NAME,
+    analysisTimestamp: new Date().toISOString(),
+  };
 }
