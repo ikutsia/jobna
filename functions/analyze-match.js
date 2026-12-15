@@ -120,8 +120,27 @@ function resultId(uid, model, cvText, jdText) {
     .digest("hex");
 }
 
+// Counts requests handled by this server instance. The first one on a newly
+// started instance ("fresh server") is expected to be slower.
+let handledRequests = 0;
+
+// Times each step of a request, in ms, for the logs.
+function stepTimer() {
+  const steps = {};
+  let last = Date.now();
+  return {
+    steps,
+    mark(name) {
+      const now = Date.now();
+      steps[name] = now - last;
+      last = now;
+    },
+  };
+}
+
 exports.handler = async (event) => {
   const startedAt = Date.now();
+  const timer = stepTimer();
   const headers = event.headers || {};
   const origin = headers.origin || headers.Origin || "";
   const cors = corsHeaders(origin);
@@ -144,6 +163,9 @@ exports.handler = async (event) => {
   if (origin && !isAllowedOrigin(origin)) {
     return respond(403, { success: false, error: "Origin not allowed" });
   }
+
+  const freshServer = handledRequests === 0;
+  handledRequests += 1;
 
   const idToken = getBearerToken(event);
   if (!idToken) {
@@ -174,6 +196,7 @@ exports.handler = async (event) => {
       error: "Your sign-in has expired. Please log in again.",
     });
   }
+  timer.mark("login");
 
   let payload;
   try {
@@ -221,6 +244,8 @@ exports.handler = async (event) => {
   const fallbackModel =
     fallbackSetting.toLowerCase() === "none" ? null : fallbackSetting;
   const db = firebaseAdmin.firestore();
+  // Checks, text parsing and settings: normally near 0 ms.
+  timer.mark("checks");
 
   // The same CV and job description again: return the saved report, free.
   const savedRef = db
@@ -228,10 +253,17 @@ exports.handler = async (event) => {
     .doc(resultId(uid, model, cvText, jdText));
   try {
     const saved = await savedRef.get();
+    timer.mark("savedLookup");
     if (saved.exists && saved.data()?.report) {
+      console.log("Saved report reused", {
+        freshServer,
+        steps: timer.steps,
+        totalMs: Date.now() - startedAt,
+      });
       return respond(200, { success: true, data: saved.data().report, reused: true });
     }
   } catch (error) {
+    timer.mark("savedLookup");
     console.error("Saved result lookup failed:", error.message);
   }
 
@@ -252,6 +284,7 @@ exports.handler = async (event) => {
       error: "Could not start the analysis. Please try again.",
     });
   }
+  timer.mark("counter");
 
   // Whatever is left of the function's time, minus the save reserve.
   const geminiBudgetMs =
@@ -277,7 +310,9 @@ exports.handler = async (event) => {
       timeoutMs: geminiBudgetMs,
     });
   } catch (error) {
+    timer.mark("gemini");
     await refundAnalysis(firebaseAdmin, uid);
+    timer.mark("refund");
     console.error(
       "Analysis failed:",
       error.code,
@@ -285,7 +320,13 @@ exports.handler = async (event) => {
       "| models tried:",
       (error.tried || [model]).join(" -> "),
       "| failed attempts:",
-      (error.failedAttempts || []).join(", ") || "none"
+      (error.failedAttempts || []).join(", ") || "none",
+      "| fresh server:",
+      freshServer,
+      "| steps (ms):",
+      JSON.stringify(timer.steps),
+      "| totalMs:",
+      Date.now() - startedAt
     );
 
     const messages = {
@@ -303,21 +344,7 @@ exports.handler = async (event) => {
     });
   }
 
-  // Lengths and numbers only: never the CV, the job or the report text.
-  console.log("Analysis done", {
-    model: result.model,
-    modelsTried: result.tried.join(" -> "),
-    // Why earlier attempts failed, e.g. "gemini-2.5-flash-lite: QUOTA (429)"
-    failedAttempts: result.failedAttempts.join(", ") || "none",
-    cvLength: cvText.length,
-    jdLength: jdText.length,
-    ms: result.ms,
-    totalMs: Date.now() - startedAt,
-    attempts: result.attempts,
-    inputTokens: result.usage.inputTokens,
-    outputTokens: result.usage.outputTokens,
-    usedThisMonth: used,
-  });
+  timer.mark("gemini");
 
   const report = {
     ...result.report,
@@ -334,6 +361,27 @@ exports.handler = async (event) => {
   } catch (error) {
     console.error("Saving result failed:", error.message);
   }
+  timer.mark("save");
+
+  // Lengths and numbers only: never the CV, the job or the report text.
+  console.log("Analysis done", {
+    model: result.model,
+    modelsTried: result.tried.join(" -> "),
+    // Why earlier attempts failed, e.g. "gemini-2.5-flash-lite: QUOTA (429)"
+    failedAttempts: result.failedAttempts.join(", ") || "none",
+    cvLength: cvText.length,
+    jdLength: jdText.length,
+    ms: result.ms,
+    totalMs: Date.now() - startedAt,
+    // Where the time went, in ms: login check, other checks, saved-report
+    // lookup, monthly counter, Gemini (all attempts), saving the report.
+    freshServer,
+    steps: timer.steps,
+    attempts: result.attempts,
+    inputTokens: result.usage.inputTokens,
+    outputTokens: result.usage.outputTokens,
+    usedThisMonth: used,
+  });
 
   return respond(200, {
     success: true,
