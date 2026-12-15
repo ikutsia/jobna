@@ -21,6 +21,10 @@ function getAdmin() {
   admin.initializeApp({
     credential: admin.credential.cert(credentials),
   });
+  // Plain HTTPS requests instead of a gRPC connection: much quicker to start
+  // on a freshly started server. Only live listeners (onSnapshot) need gRPC,
+  // and these functions don't use them. Must be set before Firestore is used.
+  admin.firestore().settings({ preferRest: true });
   return admin;
 }
 

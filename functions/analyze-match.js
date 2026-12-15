@@ -67,28 +67,39 @@ function nextMonthLabel() {
 
 class LimitReachedError extends Error {}
 
-// Counts this analysis before Gemini is called, inside a transaction, so
-// parallel requests cannot go over the limit. Returns the new count.
-async function reserveAnalysis(firebaseAdmin, uid) {
+// One transaction that reads the saved report and the monthly counter in a
+// single round trip:
+//  - a saved report for this CV and job exists: returns { savedReport },
+//    and nothing is counted;
+//  - otherwise counts this analysis (so parallel requests cannot go over
+//    the limit) and returns { used }, the new count.
+// Throws LimitReachedError when the limit is used up.
+async function reuseOrReserve(firebaseAdmin, uid, savedRef) {
   const db = firebaseAdmin.firestore();
-  const ref = db.collection(USAGE_COLLECTION).doc(uid);
+  const usageRef = db.collection(USAGE_COLLECTION).doc(uid);
   const month = currentMonthKey();
 
   return db.runTransaction(async (transaction) => {
-    const snap = await transaction.get(ref);
-    const used = Number(snap.data()?.months?.[month]) || 0;
+    const [usageSnap, savedSnap] = await transaction.getAll(usageRef, savedRef);
+
+    const savedReport = savedSnap.exists ? savedSnap.data()?.report : null;
+    if (savedReport) {
+      return { savedReport };
+    }
+
+    const used = Number(usageSnap.data()?.months?.[month]) || 0;
     if (used >= MONTHLY_LIMIT) {
       throw new LimitReachedError();
     }
     transaction.set(
-      ref,
+      usageRef,
       {
         months: { [month]: used + 1 },
         updatedAt: firebaseAdmin.firestore.FieldValue.serverTimestamp(),
       },
       { merge: true }
     );
-    return used + 1;
+    return { used: used + 1 };
   });
 }
 
@@ -247,30 +258,27 @@ exports.handler = async (event) => {
   // Checks, text parsing and settings: normally near 0 ms.
   timer.mark("checks");
 
-  // The same CV and job description again: return the saved report, free.
+  // The same CV and job description again: the saved report is returned,
+  // free. Otherwise the analysis is counted. Both in one transaction.
   const savedRef = db
     .collection(RESULTS_COLLECTION)
     .doc(resultId(uid, model, cvText, jdText));
+
+  let used;
   try {
-    const saved = await savedRef.get();
-    timer.mark("savedLookup");
-    if (saved.exists && saved.data()?.report) {
+    const outcome = await reuseOrReserve(firebaseAdmin, uid, savedRef);
+    timer.mark("savedAndCounter");
+    if (outcome.savedReport) {
       console.log("Saved report reused", {
         freshServer,
         steps: timer.steps,
         totalMs: Date.now() - startedAt,
       });
-      return respond(200, { success: true, data: saved.data().report, reused: true });
+      return respond(200, { success: true, data: outcome.savedReport, reused: true });
     }
+    used = outcome.used;
   } catch (error) {
-    timer.mark("savedLookup");
-    console.error("Saved result lookup failed:", error.message);
-  }
-
-  let used;
-  try {
-    used = await reserveAnalysis(firebaseAdmin, uid);
-  } catch (error) {
+    timer.mark("savedAndCounter");
     if (error instanceof LimitReachedError) {
       return respond(429, {
         success: false,
@@ -284,7 +292,6 @@ exports.handler = async (event) => {
       error: "Could not start the analysis. Please try again.",
     });
   }
-  timer.mark("counter");
 
   // Whatever is left of the function's time, minus the save reserve.
   const geminiBudgetMs =
@@ -321,6 +328,10 @@ exports.handler = async (event) => {
       (error.tried || [model]).join(" -> "),
       "| failed attempts:",
       (error.failedAttempts || []).join(", ") || "none",
+      "| cvLength:",
+      cvText.length,
+      "| jdLength:",
+      jdText.length,
       "| fresh server:",
       freshServer,
       "| steps (ms):",
@@ -374,7 +385,8 @@ exports.handler = async (event) => {
     ms: result.ms,
     totalMs: Date.now() - startedAt,
     // Where the time went, in ms: login check, other checks, saved-report
-    // lookup, monthly counter, Gemini (all attempts), saving the report.
+    // check and monthly counter (one transaction), Gemini (all attempts),
+    // saving the report.
     freshServer,
     steps: timer.steps,
     attempts: result.attempts,
