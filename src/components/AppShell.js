@@ -40,6 +40,12 @@ function AppShell({ children }) {
             <div className="hidden md:flex items-center space-x-4">
               {!loading && (
                 <>
+                  <Link
+                    to="/how-to-use"
+                    className="text-gray-600 hover:text-blue-600 font-medium py-2 px-2 transition-colors"
+                  >
+                    How to use
+                  </Link>
                   {user ? (
                     <>
                       <Link
@@ -127,6 +133,12 @@ function AppShell({ children }) {
               <div className="px-2 pt-2 pb-3 space-y-1 sm:px-3 bg-white border-t">
                 {!loading && (
                   <>
+                    <Link
+                      to="/how-to-use"
+                      className="block text-gray-700 hover:text-blue-600 font-medium py-2 px-4 transition-colors"
+                    >
+                      How to use Jobna
+                    </Link>
                     {user ? (
                       <>
                         <Link
@@ -200,6 +212,13 @@ function AppShell({ children }) {
               </a>
             </div>
             <div className="flex flex-col sm:flex-row justify-center items-center space-y-2 sm:space-y-0 sm:space-x-6 mb-6">
+              <Link
+                to="/how-to-use"
+                className="text-gray-400 hover:text-blue-400 transition-colors duration-200 text-sm"
+              >
+                How to use Jobna
+              </Link>
+              <span className="text-gray-400 text-sm hidden sm:inline">•</span>
               <Link
                 to="/terms-of-service"
                 className="text-gray-400 hover:text-blue-400 transition-colors duration-200 text-sm"

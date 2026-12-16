@@ -11,6 +11,7 @@ import PersonalAccount from "./components/PersonalAccount";
 import BrowseJobs from "./components/BrowseJobs";
 import AIDashboard from "./components/AIDashboard";
 import AppShell from "./components/AppShell";
+import HowToUse from "./components/HowToUse";
 
 function HomePage() {
   return (
@@ -101,6 +102,7 @@ function App() {
           <Route path="/analyze-now" element={<AnalyzeNow />} />
           <Route path="/browse-jobs" element={<BrowseJobs />} />
           <Route path="/ai-dashboard" element={<AIDashboard />} />
+          <Route path="/how-to-use" element={<HowToUse />} />
         </Routes>
       </AppShell>
     </Router>
