@@ -42,9 +42,9 @@ function AppShell({ children }) {
                 <>
                   <Link
                     to="/how-to-use"
-                    className="text-gray-600 hover:text-blue-600 font-medium py-2 px-2 transition-colors"
+                    className="text-blue-600 hover:text-blue-700 font-semibold py-2 px-4 rounded transition-colors"
                   >
-                    How to use
+                    How to Use
                   </Link>
                   {user ? (
                     <>
@@ -135,9 +135,9 @@ function AppShell({ children }) {
                   <>
                     <Link
                       to="/how-to-use"
-                      className="block text-gray-700 hover:text-blue-600 font-medium py-2 px-4 transition-colors"
+                      className="block text-blue-600 hover:text-blue-700 font-semibold py-2 px-4 rounded transition-colors"
                     >
-                      How to use Jobna
+                      How to Use Jobna
                     </Link>
                     {user ? (
                       <>
