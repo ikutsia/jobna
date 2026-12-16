@@ -135,7 +135,12 @@ class AnalysisError extends Error {
   }
 }
 
-// Calls Gemini once. Returns { data, usage, ms }.
+function cancelledError() {
+  return new AnalysisError("The analysis was cancelled", "CANCELLED");
+}
+
+// Calls Gemini once. Returns { data, usage, ms }. `signal` (optional) lets
+// the caller cancel the call; it then ends with code CANCELLED.
 async function callGemini({
   apiKey,
   model,
@@ -143,9 +148,13 @@ async function callGemini({
   jdText,
   timeoutMs = 25000,
   generationConfig = {},
+  signal,
 }) {
+  if (signal?.aborted) throw cancelledError();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onCancel = () => controller.abort();
+  signal?.addEventListener("abort", onCancel);
   const started = Date.now();
 
   let response;
@@ -173,6 +182,8 @@ async function callGemini({
       signal: controller.signal,
     });
   } catch (error) {
+    signal?.removeEventListener("abort", onCancel);
+    if (signal?.aborted) throw cancelledError();
     if (error.name === "AbortError") {
       throw new AnalysisError("Gemini did not answer in time", "TIMEOUT");
     }
@@ -182,6 +193,8 @@ async function callGemini({
   }
 
   const body = await response.json().catch(() => ({}));
+  signal?.removeEventListener("abort", onCancel);
+  if (signal?.aborted) throw cancelledError();
   if (!response.ok) {
     const message = body?.error?.message || `HTTP ${response.status}`;
     // 429: the key's usage limit. 503: Google is overloaded right now.
@@ -389,7 +402,8 @@ function nextAttempt(error, current, model, fallbackModel, retryDelayMs) {
 
 // One analysis. timeoutMs is the budget for all attempts together; a
 // retry starts only with at least MIN_RETRY_MS left. fallbackModel is
-// tried when the main model is busy or over its limit.
+// tried when the main model is busy or over its limit. `signal` (optional)
+// cancels the analysis: no retry or backup model is tried after that.
 async function analyzeMatch({
   apiKey,
   model,
@@ -399,6 +413,7 @@ async function analyzeMatch({
   timeoutMs = 25000,
   generationConfig,
   retryDelayMs = 1500,
+  signal,
 }) {
   const deadline = Date.now() + timeoutMs;
   const backup = fallbackModel && fallbackModel !== model ? fallbackModel : null;
@@ -418,6 +433,7 @@ async function analyzeMatch({
         jdText,
         timeoutMs: Math.max(deadline - Date.now(), 1000),
         generationConfig,
+        signal,
       });
       return {
         report: buildReport(result.data, cvText),
@@ -435,10 +451,17 @@ async function analyzeMatch({
       lastError = error;
       lastError.tried = tried;
       lastError.failedAttempts = failedAttempts;
+      if (error.code === "CANCELLED" || signal?.aborted) break;
       const next = nextAttempt(error, current, model, backup, retryDelayMs);
       if (!next || deadline - Date.now() - next.delay < MIN_RETRY_MS) break;
       if (next.delay) {
         await new Promise((resolve) => setTimeout(resolve, next.delay));
+      }
+      if (signal?.aborted) {
+        const error = cancelledError();
+        error.tried = tried;
+        error.failedAttempts = failedAttempts;
+        throw error;
       }
       current = next.model;
     }

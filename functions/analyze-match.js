@@ -146,6 +146,10 @@ function stepTimer() {
       steps[name] = now - last;
       last = now;
     },
+    // Starts the next step from now, after steps that ran at the same time.
+    restart() {
+      last = Date.now();
+    },
   };
 }
 
@@ -258,6 +262,59 @@ exports.handler = async (event) => {
   // Checks, text parsing and settings: normally near 0 ms.
   timer.mark("checks");
 
+  // Gemini starts now, at the same time as the saved-report check and the
+  // monthly counter, so a slow Firestore answer (about 2 s on a freshly
+  // started server) does not eat into Gemini's time. Nothing from Gemini
+  // reaches the user before Firestore has allowed the analysis: a saved
+  // report, a used-up limit or a Firestore error cancels the Gemini call.
+  // Its budget: whatever is left of the function's time, minus the save
+  // reserve.
+  const geminiBudgetMs =
+    FUNCTION_TIME_LIMIT_MS -
+    SAFETY_MARGIN_MS -
+    SAVE_RESERVE_MS -
+    (Date.now() - startedAt);
+  const parallelStart = Date.now();
+  const cancelGemini = new AbortController();
+  let geminiSettled = false;
+  // Always resolves, to { result } or { error }, so a failure while
+  // Firestore is still working cannot crash the function.
+  const geminiPromise = (
+    geminiBudgetMs < MIN_GEMINI_MS
+      ? Promise.reject(
+          new AnalysisError(
+            `Only ${geminiBudgetMs} ms left before calling Gemini`,
+            "TIMEOUT"
+          )
+        )
+      : analyzeMatch({
+          apiKey,
+          model,
+          fallbackModel,
+          cvText,
+          jdText,
+          timeoutMs: geminiBudgetMs,
+          signal: cancelGemini.signal,
+        })
+  ).then(
+    (result) => ({ result }),
+    (error) => ({ error })
+  ).finally(() => {
+    geminiSettled = true;
+    // Measured from the same start as savedAndCounter: the two overlap,
+    // so the steps no longer add up to totalMs.
+    timer.steps.gemini = Date.now() - parallelStart;
+  });
+
+  // Stops Gemini when its answer will not be used. Returns true when the
+  // call was still running.
+  const stopGemini = async () => {
+    const wasRunning = !geminiSettled;
+    cancelGemini.abort();
+    await geminiPromise;
+    return wasRunning;
+  };
+
   // The same CV and job description again: the saved report is returned,
   // free. Otherwise the analysis is counted. Both in one transaction.
   const savedRef = db
@@ -267,10 +324,12 @@ exports.handler = async (event) => {
   let used;
   try {
     const outcome = await reuseOrReserve(firebaseAdmin, uid, savedRef);
-    timer.mark("savedAndCounter");
+    timer.steps.savedAndCounter = Date.now() - parallelStart;
     if (outcome.savedReport) {
+      const geminiCancelled = await stopGemini();
       console.log("Saved report reused", {
         freshServer,
+        geminiCancelled,
         steps: timer.steps,
         totalMs: Date.now() - startedAt,
       });
@@ -278,46 +337,37 @@ exports.handler = async (event) => {
     }
     used = outcome.used;
   } catch (error) {
-    timer.mark("savedAndCounter");
+    timer.steps.savedAndCounter = Date.now() - parallelStart;
+    const geminiCancelled = await stopGemini();
     if (error instanceof LimitReachedError) {
+      console.log("Limit reached, Gemini call cancelled", {
+        geminiCancelled,
+        steps: timer.steps,
+      });
       return respond(429, {
         success: false,
         code: "LIMIT_REACHED",
         error: `You have used all ${MONTHLY_LIMIT} analyses for this month. Your limit resets on ${nextMonthLabel()}.`,
       });
     }
-    console.error("Usage check failed:", error.message);
+    console.error(
+      "Usage check failed:",
+      error.message,
+      "| Gemini cancelled:",
+      geminiCancelled
+    );
     return respond(500, {
       success: false,
       error: "Could not start the analysis. Please try again.",
     });
   }
 
-  // Whatever is left of the function's time, minus the save reserve.
-  const geminiBudgetMs =
-    FUNCTION_TIME_LIMIT_MS -
-    SAFETY_MARGIN_MS -
-    SAVE_RESERVE_MS -
-    (Date.now() - startedAt);
+  // Counted: now Gemini's answer is needed.
+  const { result, error: geminiError } = await geminiPromise;
+  timer.restart();
 
-  let result;
-  try {
-    if (geminiBudgetMs < MIN_GEMINI_MS) {
-      throw new AnalysisError(
-        `Only ${geminiBudgetMs} ms left before calling Gemini`,
-        "TIMEOUT"
-      );
-    }
-    result = await analyzeMatch({
-      apiKey,
-      model,
-      fallbackModel,
-      cvText,
-      jdText,
-      timeoutMs: geminiBudgetMs,
-    });
-  } catch (error) {
-    timer.mark("gemini");
+  if (geminiError) {
+    const error = geminiError;
     await refundAnalysis(firebaseAdmin, uid);
     timer.mark("refund");
     console.error(
@@ -355,8 +405,6 @@ exports.handler = async (event) => {
     });
   }
 
-  timer.mark("gemini");
-
   const report = {
     ...result.report,
     model: result.model,
@@ -386,7 +434,8 @@ exports.handler = async (event) => {
     totalMs: Date.now() - startedAt,
     // Where the time went, in ms: login check, other checks, saved-report
     // check and monthly counter (one transaction), Gemini (all attempts),
-    // saving the report.
+    // saving the report. savedAndCounter and gemini run at the same time,
+    // so the steps add up to more than totalMs.
     freshServer,
     steps: timer.steps,
     attempts: result.attempts,
