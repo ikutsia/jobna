@@ -197,6 +197,9 @@ function AIDashboard() {
   const [pendingScroll, setPendingScroll] = useState(null);
   const [highlightLeadId, setHighlightLeadId] = useState(null);
   const highlightTimer = useRef(null);
+  // The up arrow on a card: the job's table row to highlight for a moment.
+  const [highlightRowId, setHighlightRowId] = useState(null);
+  const rowHighlightTimer = useRef(null);
   const folderGridRef = useRef(null);
 
   useEffect(() => {
@@ -241,12 +244,20 @@ function AIDashboard() {
     const target =
       type === "lead"
         ? document.getElementById(`lead-card-${leadId}`)
+        : type === "row"
+        ? document.getElementById(`lead-row-${leadId}`)
         : folderGridRef.current;
     if (!target) return;
     target.scrollIntoView({
       behavior: "smooth",
-      block: type === "lead" ? "center" : "start",
+      block: type === "folder" ? "start" : "center",
     });
+
+    if (type === "row") {
+      clearTimeout(rowHighlightTimer.current);
+      setHighlightRowId(leadId);
+      rowHighlightTimer.current = setTimeout(() => setHighlightRowId(null), 2000);
+    }
 
     if (type === "lead") {
       clearTimeout(highlightTimer.current);
@@ -255,7 +266,18 @@ function AIDashboard() {
     }
   }, [pendingScroll]);
 
-  useEffect(() => () => clearTimeout(highlightTimer.current), []);
+  useEffect(
+    () => () => {
+      clearTimeout(highlightTimer.current);
+      clearTimeout(rowHighlightTimer.current);
+    },
+    []
+  );
+
+  // The up arrow on a card: back to the job's row in the table.
+  const showLeadRow = (lead) => {
+    setPendingScroll({ type: "row", leadId: lead.id });
+  };
 
   // Ticket, Company and Role cells: open the job's folder and show its card.
   const showLeadCard = (lead) => {
@@ -522,7 +544,13 @@ function AIDashboard() {
                 </tr>
               ) : (
                 spreadsheetLeads.map((lead, index) => (
-                  <tr key={lead.id}>
+                  <tr
+                    key={lead.id}
+                    id={`lead-row-${lead.id}`}
+                    className={`transition-colors duration-700 ${
+                      highlightRowId === lead.id ? "bg-blue-100" : ""
+                    }`}
+                  >
                     <th className="w-10 border border-gray-300 bg-gray-100 px-2 py-1 font-normal text-gray-500 text-center">
                       {index + 2}
                     </th>
@@ -705,6 +733,43 @@ function AIDashboard() {
                     highlightLeadId === lead.id ? "ring-4 ring-blue-400" : ""
                   }`}
                 >
+                  <button
+                    type="button"
+                    aria-label="Back to the job table"
+                    onMouseDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      showLeadRow(lead);
+                    }}
+                    className={`group absolute top-3 ${
+                      nextFolderId ? "right-14" : "right-3"
+                    } text-gray-400 hover:text-blue-600`}
+                  >
+                    <svg
+                      className="w-5 h-5"
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 20 20"
+                      aria-hidden="true"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M10 18V3"
+                      />
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M4 8l6-6 6 6"
+                      />
+                    </svg>
+                    <span className="pointer-events-none absolute right-0 top-full mt-1 whitespace-nowrap rounded bg-gray-900 px-2 py-1 text-xs text-white opacity-0 group-hover:opacity-100">
+                      Back to the job table
+                    </span>
+                  </button>
                   {nextFolderId && (
                     <button
                       type="button"
