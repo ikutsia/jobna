@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "../firebase/config";
@@ -16,6 +16,11 @@ import {
 } from "../utils/jobLeadFolders";
 import { getLeadTicketLabel, parseLeadTicketNumber } from "../utils/jobLeadTickets";
 import { buildLeadDocx, leadDocxFilename } from "../utils/leadDocx";
+
+// A clickable cell in the job table: fills the cell, looks like text, and
+// shows a light blue background on hover or keyboard focus.
+const TABLE_LINK_CLASS =
+  "block w-full h-full px-2 py-1 text-left cursor-pointer hover:bg-blue-50 hover:text-blue-700 focus:outline-none focus-visible:bg-blue-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400";
 
 function getLeadTitle(lead) {
   return lead.title || lead.jobTitle || lead.position || "Untitled job lead";
@@ -187,6 +192,12 @@ function AIDashboard() {
   const [newLead, setNewLead] = useState(EMPTY_NEW_LEAD);
   const [creatingLead, setCreatingLead] = useState(false);
   const [createError, setCreateError] = useState("");
+  // Clicking the table: where to scroll once the folder is open, and which
+  // card to highlight for a moment.
+  const [pendingScroll, setPendingScroll] = useState(null);
+  const [highlightLeadId, setHighlightLeadId] = useState(null);
+  const highlightTimer = useRef(null);
+  const folderGridRef = useRef(null);
 
   useEffect(() => {
     let unsubscribeLeads = () => {};
@@ -220,6 +231,43 @@ function AIDashboard() {
       unsubscribeLeads();
     };
   }, [navigate]);
+
+  // Runs after the clicked job's folder is open, so its card is on the page.
+  useEffect(() => {
+    if (!pendingScroll) return;
+    const { type, leadId } = pendingScroll;
+    setPendingScroll(null);
+
+    const target =
+      type === "lead"
+        ? document.getElementById(`lead-card-${leadId}`)
+        : folderGridRef.current;
+    if (!target) return;
+    target.scrollIntoView({
+      behavior: "smooth",
+      block: type === "lead" ? "center" : "start",
+    });
+
+    if (type === "lead") {
+      clearTimeout(highlightTimer.current);
+      setHighlightLeadId(leadId);
+      highlightTimer.current = setTimeout(() => setHighlightLeadId(null), 2000);
+    }
+  }, [pendingScroll]);
+
+  useEffect(() => () => clearTimeout(highlightTimer.current), []);
+
+  // Ticket, Company and Role cells: open the job's folder and show its card.
+  const showLeadCard = (lead) => {
+    setActiveFolder(getLeadFolder(lead));
+    setPendingScroll({ type: "lead", leadId: lead.id });
+  };
+
+  // Status cells: open the folder the job is in.
+  const showLeadFolder = (lead) => {
+    setActiveFolder(getLeadFolder(lead));
+    setPendingScroll({ type: "folder" });
+  };
 
   const folderLeads = jobLeads.filter(
     (lead) => getLeadFolder(lead) === activeFolder
@@ -478,17 +526,45 @@ function AIDashboard() {
                     <th className="w-10 border border-gray-300 bg-gray-100 px-2 py-1 font-normal text-gray-500 text-center">
                       {index + 2}
                     </th>
-                    <td className="border border-gray-300 px-2 py-1 font-medium text-gray-900 whitespace-nowrap">
-                      {getLeadTicketLabel(lead) || "—"}
+                    <td className="border border-gray-300 p-0 font-medium text-gray-900 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => showLeadCard(lead)}
+                        title="Show this job card"
+                        className={TABLE_LINK_CLASS}
+                      >
+                        {getLeadTicketLabel(lead) || "—"}
+                      </button>
                     </td>
-                    <td className="border border-gray-300 px-2 py-1 text-gray-900">
-                      {getLeadCompany(lead) || "—"}
+                    <td className="border border-gray-300 p-0 text-gray-900">
+                      <button
+                        type="button"
+                        onClick={() => showLeadCard(lead)}
+                        title="Show this job card"
+                        className={TABLE_LINK_CLASS}
+                      >
+                        {getLeadCompany(lead) || "—"}
+                      </button>
                     </td>
-                    <td className="border border-gray-300 px-2 py-1 text-gray-900">
-                      {getLeadTitle(lead)}
+                    <td className="border border-gray-300 p-0 text-gray-900">
+                      <button
+                        type="button"
+                        onClick={() => showLeadCard(lead)}
+                        title="Show this job card"
+                        className={TABLE_LINK_CLASS}
+                      >
+                        {getLeadTitle(lead)}
+                      </button>
                     </td>
-                    <td className="border border-gray-300 px-2 py-1 text-gray-900">
-                      {getLeadFolderLabel(lead)}
+                    <td className="border border-gray-300 p-0 text-gray-900">
+                      <button
+                        type="button"
+                        onClick={() => showLeadFolder(lead)}
+                        title={`Open the ${getLeadFolderLabel(lead)} folder`}
+                        className={TABLE_LINK_CLASS}
+                      >
+                        {getLeadFolderLabel(lead)}
+                      </button>
                     </td>
                     <td className="border border-gray-300 px-2 py-1 text-gray-900 whitespace-nowrap">
                       {formatLeadDate(lead.createdAt)}
@@ -535,7 +611,10 @@ function AIDashboard() {
           </div>
         )}
 
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-8">
+        <div
+          ref={folderGridRef}
+          className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-8 scroll-mt-4"
+        >
           {JOB_LEAD_FOLDERS.map((folder) => {
             const isActive = activeFolder === folder.id;
             const isDropTarget = dropFolderId === folder.id;
@@ -621,7 +700,10 @@ function AIDashboard() {
                 return (
                 <div
                   key={lead.id}
-                  className="group/card relative bg-gray-50 border border-gray-200 rounded-lg p-4 pr-20 hover:shadow-md transition-shadow"
+                  id={`lead-card-${lead.id}`}
+                  className={`group/card relative bg-gray-50 border border-gray-200 rounded-lg p-4 pr-20 hover:shadow-md transition-shadow duration-500 ${
+                    highlightLeadId === lead.id ? "ring-4 ring-blue-400" : ""
+                  }`}
                 >
                   {nextFolderId && (
                     <button
