@@ -503,14 +503,23 @@ function PersonalAccount() {
           {/* Center Column - AI Dashboard and Quick Actions */}
           <div className="lg:col-span-6 flex flex-col space-y-6">
             {/* AI Dashboard */}
-            <div className="bg-black rounded-lg shadow-lg p-6 transition-transform hover:scale-[1.02]">
-              <button
-                type="button"
-                onClick={() => navigate("/ai-dashboard")}
-                className="text-xl font-semibold text-white mb-4 hover:underline text-left"
-              >
+            {/* The whole box opens the Job Tracker. */}
+            <div
+              role="link"
+              tabIndex={0}
+              aria-label={`Open your Job Tracker (${jobLeads.length} jobs)`}
+              onClick={() => navigate("/ai-dashboard")}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  navigate("/ai-dashboard");
+                }
+              }}
+              className="group bg-black rounded-lg shadow-lg p-6 cursor-pointer transition-transform hover:scale-[1.02] focus:outline-none focus-visible:ring-4 focus-visible:ring-indigo-400"
+            >
+              <h3 className="text-xl font-semibold text-white mb-4 group-hover:underline">
                 Your Job Tracker ({jobLeads.length})
-              </button>
+              </h3>
               <div className="border-b border-gray-600 mb-6"></div>
               <div className="grid grid-cols-5 gap-0">
                 <div className="text-center border-r border-gray-600 pr-4">
