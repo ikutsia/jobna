@@ -675,7 +675,7 @@ function PersonalAccount() {
                                 rel="noopener noreferrer"
                                 className="border border-indigo-300 text-indigo-700 hover:bg-indigo-50 font-semibold py-2 px-4 rounded-lg transition-colors text-center"
                               >
-                                Open Source
+                                Open the Source
                               </a>
                             )}
                             <button

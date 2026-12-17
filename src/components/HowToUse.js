@@ -304,7 +304,7 @@ function HowToUse() {
                 ).
               </li>
               <li>
-                <strong>Open Source</strong>: open the original job ad.
+                <strong>Open the Source</strong>: open the original job ad.
               </li>
               <li>
                 <strong>Download as word file</strong>: save the job as a Word
@@ -316,7 +316,7 @@ function HowToUse() {
               </li>
             </Bullets>
             <p>
-              Analyze This Lead is on the card itself. Open Source, Download
+              Analyze This Lead is on the card itself. Open the Source, Download
               and Delete are in the card's <strong>⋯</strong> menu and in the
               details panel.
             </p>

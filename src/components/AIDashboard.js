@@ -216,7 +216,7 @@ function LeadMenu({ lead, onOpen, onMoveTo, onDelete }) {
               className={itemClass}
               onClick={() => setOpen(false)}
             >
-              Open source
+              Open the source
             </a>
           )}
           <button
@@ -446,7 +446,7 @@ function LeadPanel({ lead, onClose, onAnalyze, onMoveTo, onDelete, deleting }) {
                 rel="noopener noreferrer"
                 className="rounded-lg border border-indigo-300 px-4 py-2 text-sm font-semibold text-indigo-700 transition-colors hover:bg-indigo-50"
               >
-                Open Source
+                Open the Source
               </a>
             )}
             <button
