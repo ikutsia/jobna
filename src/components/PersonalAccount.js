@@ -548,18 +548,18 @@ function PersonalAccount() {
                 </div>
                 <div className="text-center border-r border-gray-600 px-4">
                   <div className="text-white font-medium text-sm mb-2">
-                    Not a match
-                  </div>
-                  <div className="text-gray-300 text-xs">
-                    {countLeadsInFolder(jobLeads, "not-a-match")}
-                  </div>
-                </div>
-                <div className="text-center pl-4">
-                  <div className="text-white font-medium text-sm mb-2">
                     Next stage
                   </div>
                   <div className="text-gray-300 text-xs">
                     {countLeadsInFolder(jobLeads, "next-stage")}
+                  </div>
+                </div>
+                <div className="text-center pl-4">
+                  <div className="text-white font-medium text-sm mb-2">
+                    Not a match
+                  </div>
+                  <div className="text-gray-300 text-xs">
+                    {countLeadsInFolder(jobLeads, "not-a-match")}
                   </div>
                 </div>
               </div>

@@ -254,28 +254,32 @@ function HowToUse() {
                 documents.
               </li>
               <li>
-                <strong>Not a match</strong>: jobs you decided against, or
-                that turned you down.
-              </li>
-              <li>
                 <strong>Next stage</strong>: you are moving forward in the
                 hiring process.
               </li>
+              <li>
+                <strong>Not a match</strong>: jobs you decided against, or
+                that turned you down. This folder sits apart on the right,
+                because it is an end point rather than a step.
+              </li>
             </Bullets>
             <p>
-              Click a folder to see its job cards. Use the search box above
-              the cards to find a job by title, company or ticket number, and
-              the sort menu to order them by date or company.
+              The folders are shown as tabs above your job cards. Click a tab
+              to see that folder's cards; the open tab joins the panel below
+              it. Use the search box at the top of the panel to find a job by
+              title, company or ticket number, and the sort menu to order
+              them by date or company.
             </p>
 
             <SubHeading>Moving a job to another folder</SubHeading>
             <Bullets>
               <li>
-                Click the <strong>→</strong> arrow on a card to move it to the
-                next folder.
+                Click the <strong>→</strong> arrow on a card to move it one
+                step forward: Job leads → Applied → Post Comm → Next stage.
+                The arrow never moves a job to Not a match.
               </li>
               <li>
-                Drag the card and drop it on any folder.
+                Drag the card and drop it on any folder tab.
               </li>
               <li>
                 Or choose <strong>Move to</strong> in the card's{" "}
@@ -291,6 +295,12 @@ function HowToUse() {
                 to open its details panel on the right. It shows the full job
                 description and all actions. Close it with ✕, by clicking
                 outside it, or with the Esc key.
+              </li>
+              <li>
+                <strong>Edit title and company</strong> (in the details
+                panel): correct a job's title or company, for example when a
+                card says "Unknown Position" or "Unknown Company" because the
+                job page could not be read.
               </li>
               <li>
                 <strong>Analyze This Lead</strong>: check how well your CV fits

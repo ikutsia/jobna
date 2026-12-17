@@ -338,6 +338,45 @@ export const createManualJobLead = async (user, fields) => {
   }
 };
 
+/**
+ * Change the title and company of a job card. Goes through the server
+ * (update-job-lead), which checks that the card belongs to the user.
+ */
+export const updateJobLeadDetails = async (user, leadId, fields) => {
+  try {
+    if (!user) {
+      return { success: false, error: "Please log in again." };
+    }
+    const idToken = await user.getIdToken();
+    const response = await fetch("/.netlify/functions/update-job-lead", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        leadId,
+        title: fields.title,
+        company: fields.company,
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.success) {
+      return {
+        success: false,
+        error: data.error || "Could not save your changes. Please try again.",
+      };
+    }
+    return { success: true };
+  } catch (error) {
+    console.error("Update job lead error:", error);
+    return {
+      success: false,
+      error: "Could not save your changes. Please try again.",
+    };
+  }
+};
+
 export const deleteUserJobLead = async (uid, leadId) => {
   try {
     if (!uid || !leadId) {
