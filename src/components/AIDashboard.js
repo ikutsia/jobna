@@ -61,44 +61,449 @@ function downloadLeadAsWord(lead) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function DownloadWordButton({ lead }) {
+// Milliseconds for sorting; 0 when the date is missing or unreadable.
+function leadMillis(value) {
+  if (!value) return 0;
+  if (typeof value.toDate === "function") return value.toDate().getTime();
+  const parsed = new Date(value).getTime();
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+const FOLDER_SORTS = [
+  { id: "newest", label: "Newest first" },
+  { id: "oldest", label: "Oldest first" },
+  { id: "company", label: "Company A–Z" },
+];
+
+function sortLeads(leads, sortId) {
+  const sorted = [...leads];
+  if (sortId === "company") {
+    sorted.sort((a, b) =>
+      (getLeadCompany(a) || "").localeCompare(getLeadCompany(b) || "", undefined, {
+        sensitivity: "base",
+      })
+    );
+  } else {
+    const direction = sortId === "oldest" ? 1 : -1;
+    sorted.sort(
+      (a, b) => direction * (leadMillis(a.createdAt) - leadMillis(b.createdAt))
+    );
+  }
+  return sorted;
+}
+
+function leadMatchesQuery(lead, query) {
+  const text = query.trim().toLowerCase();
+  if (!text) return true;
+  return [getLeadTitle(lead), getLeadCompany(lead), getLeadTicketLabel(lead)]
+    .filter(Boolean)
+    .some((value) => value.toLowerCase().includes(text));
+}
+
+function ArrowUpIcon() {
+  return (
+    <svg
+      className="w-5 h-5"
+      fill="none"
+      stroke="currentColor"
+      viewBox="0 0 20 20"
+      aria-hidden="true"
+    >
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 18V3" />
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8l6-6 6 6" />
+    </svg>
+  );
+}
+
+function ArrowRightIcon() {
+  return (
+    <svg
+      className="w-7 h-5"
+      fill="none"
+      stroke="currentColor"
+      viewBox="0 0 32 20"
+      aria-hidden="true"
+    >
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2 10h22" />
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18 4l8 6-8 6" />
+    </svg>
+  );
+}
+
+function DotsIcon() {
+  return (
+    <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
+      <circle cx="4" cy="10" r="1.8" />
+      <circle cx="10" cy="10" r="1.8" />
+      <circle cx="16" cy="10" r="1.8" />
+    </svg>
+  );
+}
+
+// A small icon button with a dark tooltip under it.
+function CardIconButton({ label, onClick, className = "", children }) {
   return (
     <button
       type="button"
-      onMouseDown={(event) => event.stopPropagation()}
-      onClick={() => downloadLeadAsWord(lead)}
-      className="border border-indigo-300 text-indigo-700 hover:bg-indigo-50 font-semibold py-1 px-3 rounded-lg transition-colors text-xs"
+      aria-label={label}
+      onClick={onClick}
+      className={`group relative rounded p-1 transition-colors ${className}`}
     >
-      Download as word file
+      {children}
+      <span className="pointer-events-none absolute right-0 top-full z-30 mt-1 whitespace-nowrap rounded bg-gray-900 px-2 py-1 text-xs font-normal text-white opacity-0 group-hover:opacity-100">
+        {label}
+      </span>
     </button>
   );
 }
 
-function LeadTextToggle({ lead }) {
-  const [expanded, setExpanded] = useState(false);
-  const description = getLeadDescription(lead) || "No description available.";
+// The "⋯" menu on a card: the less frequent actions.
+function LeadMenu({ lead, onOpen, onMoveTo, onDelete }) {
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef(null);
+  const currentFolder = getLeadFolder(lead);
+  const sourceUrl = lead.sourceUrl || lead.url;
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const handlePointer = (event) => {
+      if (menuRef.current && !menuRef.current.contains(event.target)) {
+        setOpen(false);
+      }
+    };
+    const handleKey = (event) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", handlePointer);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handlePointer);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [open]);
+
+  const choose = (action) => () => {
+    setOpen(false);
+    action();
+  };
+
+  const itemClass =
+    "block w-full px-3 py-2 text-left text-gray-700 hover:bg-gray-100 focus:bg-gray-100 focus:outline-none";
 
   return (
-    <div className="mt-3">
-      <button
-        type="button"
-        onMouseDown={(event) => event.stopPropagation()}
-        onClick={() => setExpanded((open) => !open)}
-        className="text-sm font-semibold text-indigo-600 hover:text-indigo-800"
+    <div ref={menuRef} className="relative">
+      <CardIconButton
+        label="More actions"
+        onClick={() => setOpen((value) => !value)}
+        className="text-gray-500 hover:bg-gray-100 hover:text-gray-800"
       >
-        {expanded ? "Hide text" : "Show text"}
-      </button>
-      {expanded && (
-        <div className="mt-3">
-          <div className="flex justify-end mb-2">
-            <DownloadWordButton lead={lead} />
-          </div>
-          <p className="text-gray-700 whitespace-pre-line">{description}</p>
-          <div className="flex justify-end mt-3">
-            <DownloadWordButton lead={lead} />
-          </div>
+        <DotsIcon />
+      </CardIconButton>
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 top-full z-40 mt-1 w-56 rounded-lg border border-gray-200 bg-white py-1 text-sm shadow-lg"
+        >
+          <button type="button" role="menuitem" className={itemClass} onClick={choose(onOpen)}>
+            Open details
+          </button>
+          {sourceUrl && (
+            <a
+              role="menuitem"
+              href={sourceUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={itemClass}
+              onClick={() => setOpen(false)}
+            >
+              Open source
+            </a>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            className={itemClass}
+            onClick={choose(() => downloadLeadAsWord(lead))}
+          >
+            Download as word file
+          </button>
+          <div className="my-1 border-t border-gray-100" />
+          <p className="px-3 pt-1 pb-1 text-xs font-semibold uppercase tracking-wide text-gray-400">
+            Move to
+          </p>
+          {JOB_LEAD_FOLDERS.filter((folder) => folder.id !== currentFolder).map(
+            (folder) => (
+              <button
+                key={folder.id}
+                type="button"
+                role="menuitem"
+                className={itemClass}
+                onClick={choose(() => onMoveTo(folder.id))}
+              >
+                {folder.label}
+              </button>
+            )
+          )}
+          <div className="my-1 border-t border-gray-100" />
+          <button
+            type="button"
+            role="menuitem"
+            className="block w-full px-3 py-2 text-left text-red-600 hover:bg-red-50 focus:bg-red-50 focus:outline-none"
+            onClick={choose(onDelete)}
+          >
+            Delete
+          </button>
         </div>
       )}
+    </div>
+  );
+}
+
+// One job in the folder grid. Clicking it opens the side panel; it can be
+// dragged onto a folder.
+function LeadCard({
+  lead,
+  highlighted,
+  onOpen,
+  onBackToTable,
+  onMoveTo,
+  onAnalyze,
+  onDelete,
+  onDragStart,
+  onDragEnd,
+}) {
+  const ticketLabel = getLeadTicketLabel(lead);
+  const company = getLeadCompany(lead);
+  const nextFolderId = getNextFolderId(getLeadFolder(lead));
+  // Clicks and keys on the buttons must not also open the panel.
+  const stop = (event) => event.stopPropagation();
+
+  return (
+    <div
+      id={`lead-card-${lead.id}`}
+      role="button"
+      tabIndex={0}
+      aria-label={`${getLeadTitle(lead)}${company ? `, ${company}` : ""}: open details`}
+      draggable
+      onClick={onOpen}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onOpen();
+        }
+      }}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      className={`group/card relative flex h-full min-h-[190px] flex-col rounded-xl border border-gray-200 bg-white p-4 shadow-sm cursor-pointer transition-shadow duration-500 hover:border-indigo-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+        highlighted ? "ring-4 ring-blue-400" : ""
+      }`}
+    >
+      <div className="mb-3 flex items-start justify-between gap-2">
+        {ticketLabel ? (
+          <span className="mt-1 inline-block rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700">
+            {ticketLabel}
+          </span>
+        ) : (
+          <span />
+        )}
+        <div className="-mr-1 -mt-1 flex items-center" onClick={stop} onKeyDown={stop}>
+          <CardIconButton
+            label="Back to the job table"
+            onClick={onBackToTable}
+            className="text-gray-400 hover:bg-gray-100 hover:text-blue-600"
+          >
+            <ArrowUpIcon />
+          </CardIconButton>
+          {nextFolderId && (
+            <CardIconButton
+              label="Move this lead to next folder"
+              onClick={() => onMoveTo(nextFolderId)}
+              className="text-indigo-600 hover:bg-indigo-50 hover:text-indigo-800"
+            >
+              <ArrowRightIcon />
+            </CardIconButton>
+          )}
+          <LeadMenu lead={lead} onOpen={onOpen} onMoveTo={onMoveTo} onDelete={onDelete} />
+        </div>
+      </div>
+
+      <h3
+        className="line-clamp-2 text-base font-semibold leading-snug text-gray-900"
+        title={getLeadTitle(lead)}
+      >
+        {getLeadTitle(lead)}
+      </h3>
+      {company && (
+        <p className="mt-1 truncate text-sm font-medium text-indigo-600" title={company}>
+          {company}
+        </p>
+      )}
+      <p className="mt-1 text-xs text-gray-500">
+        Saved on {formatLeadDate(lead.createdAt)}
+      </p>
+
+      <div
+        className="mt-auto flex items-center justify-between gap-2 pt-4"
+        onClick={stop}
+        onKeyDown={stop}
+      >
+        <button
+          type="button"
+          onClick={onAnalyze}
+          className="rounded-lg bg-orange-600 px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-orange-700"
+        >
+          Analyze This Lead
+        </button>
+        <button
+          type="button"
+          onClick={onOpen}
+          className="text-xs font-semibold text-gray-500 hover:text-indigo-700"
+        >
+          Details →
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// The side panel with the full job and all its actions.
+function LeadPanel({ lead, onClose, onAnalyze, onMoveTo, onDelete, deleting }) {
+  const closeButtonRef = useRef(null);
+  const [shown, setShown] = useState(false);
+  const ticketLabel = getLeadTicketLabel(lead);
+  const company = getLeadCompany(lead);
+  const sourceUrl = lead.sourceUrl || lead.url;
+  const currentFolder = getLeadFolder(lead);
+  const description = getLeadDescription(lead) || "No description available.";
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setShown(true));
+    closeButtonRef.current?.focus();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      cancelAnimationFrame(frame);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, []);
+
+  return (
+    <div className="fixed inset-0 z-40 flex justify-end">
+      <div className="absolute inset-0 bg-black/40" onClick={onClose} aria-hidden="true" />
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="lead-panel-title"
+        className={`relative flex h-full w-full max-w-xl flex-col bg-white shadow-2xl transition-transform duration-200 ${
+          shown ? "translate-x-0" : "translate-x-full"
+        }`}
+      >
+        <div className="border-b border-gray-200 p-6">
+          <div className="mb-3 flex items-start justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              {ticketLabel && (
+                <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700">
+                  {ticketLabel}
+                </span>
+              )}
+              <span className="rounded-md bg-gray-100 px-2 py-0.5 text-xs font-semibold text-gray-600">
+                {getLeadFolderLabel(lead)}
+              </span>
+            </div>
+            <button
+              ref={closeButtonRef}
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="-mr-2 -mt-2 rounded p-2 text-gray-500 hover:bg-gray-100 hover:text-gray-800"
+            >
+              <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+          <h2 id="lead-panel-title" className="text-2xl font-bold leading-tight text-gray-900">
+            {getLeadTitle(lead)}
+          </h2>
+          {company && <p className="mt-1 font-medium text-indigo-600">{company}</p>}
+          <p className="mt-1 text-sm text-gray-500">
+            Saved on {formatLeadDate(lead.createdAt)} · {getLeadSourceLabel(lead)}
+          </p>
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={onAnalyze}
+              className="rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-orange-700"
+            >
+              Analyze This Lead
+            </button>
+            {sourceUrl && (
+              <a
+                href={sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-lg border border-indigo-300 px-4 py-2 text-sm font-semibold text-indigo-700 transition-colors hover:bg-indigo-50"
+              >
+                Open Source
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => downloadLeadAsWord(lead)}
+              className="rounded-lg border border-indigo-300 px-4 py-2 text-sm font-semibold text-indigo-700 transition-colors hover:bg-indigo-50"
+            >
+              Download as word file
+            </button>
+          </div>
+
+          <div className="mt-4">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">
+              Move to
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {JOB_LEAD_FOLDERS.map((folder) =>
+                folder.id === currentFolder ? (
+                  <span
+                    key={folder.id}
+                    className="rounded-full border border-indigo-600 bg-indigo-600 px-3 py-1 text-xs font-semibold text-white"
+                  >
+                    {folder.label}
+                  </span>
+                ) : (
+                  <button
+                    key={folder.id}
+                    type="button"
+                    onClick={() => onMoveTo(folder.id)}
+                    className="rounded-full border border-gray-300 px-3 py-1 text-xs font-semibold text-gray-700 transition-colors hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-700"
+                  >
+                    {folder.label}
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-6">
+          <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-400">
+            Job description
+          </h3>
+          <p className="whitespace-pre-line text-gray-700">{description}</p>
+        </div>
+
+        <div className="border-t border-gray-200 p-4">
+          <button
+            type="button"
+            onClick={onDelete}
+            disabled={deleting}
+            className="rounded-lg border border-red-300 px-4 py-2 text-sm font-semibold text-red-700 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {deleting ? "Deleting..." : "Delete this job"}
+          </button>
+        </div>
+      </aside>
     </div>
   );
 }
@@ -201,6 +606,10 @@ function AIDashboard() {
   const [highlightRowId, setHighlightRowId] = useState(null);
   const rowHighlightTimer = useRef(null);
   const folderGridRef = useRef(null);
+  // The job open in the side panel, and the folder's search and sort.
+  const [openLeadId, setOpenLeadId] = useState(null);
+  const [folderQuery, setFolderQuery] = useState("");
+  const [folderSort, setFolderSort] = useState("newest");
 
   useEffect(() => {
     let unsubscribeLeads = () => {};
@@ -281,6 +690,7 @@ function AIDashboard() {
 
   // Ticket, Company and Role cells: open the job's folder and show its card.
   const showLeadCard = (lead) => {
+    setFolderQuery("");
     setActiveFolder(getLeadFolder(lead));
     setPendingScroll({ type: "lead", leadId: lead.id });
   };
@@ -291,9 +701,24 @@ function AIDashboard() {
     setPendingScroll({ type: "folder" });
   };
 
-  const folderLeads = jobLeads.filter(
+  const allFolderLeads = jobLeads.filter(
     (lead) => getLeadFolder(lead) === activeFolder
   );
+  const folderLeads = sortLeads(
+    allFolderLeads.filter((lead) => leadMatchesQuery(lead, folderQuery)),
+    folderSort
+  );
+  const openLead = jobLeads.find((lead) => lead.id === openLeadId) || null;
+
+  // Escape closes the side panel (unless the delete question is open).
+  useEffect(() => {
+    if (!openLeadId) return undefined;
+    const handleKey = (event) => {
+      if (event.key === "Escape" && !leadToDelete) setOpenLeadId(null);
+    };
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [openLeadId, leadToDelete]);
 
   const spreadsheetLeads = [...jobLeads].sort((a, b) => {
     const ticketA = parseLeadTicketNumber(a.ticketNumber);
@@ -386,6 +811,9 @@ function AIDashboard() {
       if (result.success) {
         setJobLeads((prev) =>
           prev.filter((item) => item.id !== leadToDelete.id)
+        );
+        setOpenLeadId((current) =>
+          current === leadToDelete.id ? null : current
         );
         setLeadToDelete(null);
       } else {
@@ -629,8 +1057,8 @@ function AIDashboard() {
         </div>
 
         <p className="text-gray-600 mb-8">
-          Open a Status folder to see its tickets. Drag a card onto another
-          Status folder to move it.
+          Open a Status folder to see its jobs. Click a job card for its
+          details, or drag it onto another Status folder to move it.
         </p>
 
         {moveError && (
@@ -706,11 +1134,38 @@ function AIDashboard() {
         </div>
 
         <div className="bg-white rounded-lg shadow-lg p-6">
-          <h2 className="text-xl font-semibold text-gray-900 mb-4">
-            {JOB_LEAD_FOLDERS.find((folder) => folder.id === activeFolder)?.label}
-          </h2>
+          <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <h2 className="text-xl font-semibold text-gray-900">
+              {JOB_LEAD_FOLDERS.find((folder) => folder.id === activeFolder)?.label}{" "}
+              <span className="font-normal text-gray-500">({allFolderLeads.length})</span>
+            </h2>
+            {allFolderLeads.length > 0 && (
+              <div className="flex gap-2">
+                <input
+                  type="search"
+                  value={folderQuery}
+                  onChange={(event) => setFolderQuery(event.target.value)}
+                  placeholder="Search title, company or ticket"
+                  aria-label="Search this folder"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 sm:w-64"
+                />
+                <select
+                  value={folderSort}
+                  onChange={(event) => setFolderSort(event.target.value)}
+                  aria-label="Sort this folder"
+                  className="rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                >
+                  {FOLDER_SORTS.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
 
-          {folderLeads.length === 0 ? (
+          {allFolderLeads.length === 0 ? (
             <div className="rounded-lg border border-dashed border-gray-300 bg-gray-50 p-6 text-center">
               <p className="text-gray-600 font-medium">
                 No job leads in this folder yet.
@@ -719,172 +1174,63 @@ function AIDashboard() {
                 Drag a card from another folder onto this one to move it here.
               </p>
             </div>
+          ) : folderLeads.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-gray-300 bg-gray-50 p-6 text-center">
+              <p className="text-gray-600 font-medium">
+                No jobs in this folder match “{folderQuery.trim()}”.
+              </p>
+              <button
+                type="button"
+                onClick={() => setFolderQuery("")}
+                className="mt-2 text-sm font-semibold text-indigo-600 hover:text-indigo-800"
+              >
+                Clear search
+              </button>
+            </div>
           ) : (
-            <div className="space-y-4">
-              {folderLeads.map((lead) => {
-                const nextFolderId = getNextFolderId(getLeadFolder(lead));
-                const ticketLabel = getLeadTicketLabel(lead);
-
-                return (
-                <div
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {folderLeads.map((lead) => (
+                <LeadCard
                   key={lead.id}
-                  id={`lead-card-${lead.id}`}
-                  className={`group/card relative bg-gray-50 border border-gray-200 rounded-lg p-4 pr-20 hover:shadow-md transition-shadow duration-500 ${
-                    highlightLeadId === lead.id ? "ring-4 ring-blue-400" : ""
-                  }`}
-                >
-                  <button
-                    type="button"
-                    aria-label="Back to the job table"
-                    onMouseDown={(event) => event.stopPropagation()}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      showLeadRow(lead);
-                    }}
-                    className={`group absolute top-3 ${
-                      nextFolderId ? "right-14" : "right-3"
-                    } text-gray-400 hover:text-blue-600`}
-                  >
-                    <svg
-                      className="w-5 h-5"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 20 20"
-                      aria-hidden="true"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M10 18V3"
-                      />
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M4 8l6-6 6 6"
-                      />
-                    </svg>
-                    <span className="pointer-events-none absolute right-0 top-full mt-1 whitespace-nowrap rounded bg-gray-900 px-2 py-1 text-xs text-white opacity-0 group-hover:opacity-100">
-                      Back to the job table
-                    </span>
-                  </button>
-                  {nextFolderId && (
-                    <button
-                      type="button"
-                      title="Move this lead to next folder"
-                      aria-label="Move this lead to next folder"
-                      onMouseDown={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        handleDropOnFolder(nextFolderId, lead.id);
-                      }}
-                      className="group absolute top-3 right-3 text-indigo-600 hover:text-indigo-800"
-                    >
-                      <svg
-                        className="w-8 h-5"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 32 20"
-                        aria-hidden="true"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M2 10h22"
-                        />
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M18 4l8 6-8 6"
-                        />
-                      </svg>
-                      <span className="pointer-events-none absolute right-0 top-full mt-1 whitespace-nowrap rounded bg-gray-900 px-2 py-1 text-xs text-white opacity-0 group-hover:opacity-100">
-                        Move this lead to next folder
-                      </span>
-                    </button>
-                  )}
-                  <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                    <div className="min-w-0">
-                      {ticketLabel && (
-                        <p
-                          draggable
-                          onDragStart={(event) => {
-                            event.dataTransfer.setData("text/plain", lead.id);
-                            event.dataTransfer.effectAllowed = "move";
-                            setTicketDragImage(event, ticketLabel);
-                            setDraggingLeadId(lead.id);
-                            setMoveError("");
-                          }}
-                          onDragEnd={() => {
-                            clearTicketDragGhost();
-                            setDraggingLeadId(null);
-                            setDropFolderId(null);
-                          }}
-                          className="group/ticket relative inline-block text-xs font-semibold text-gray-500 mb-1 cursor-grab select-none active:cursor-grabbing"
-                        >
-                          <span className="pointer-events-none absolute left-1/2 bottom-full mb-1 z-10 -translate-x-1/2 whitespace-nowrap rounded bg-gray-900 px-2 py-1 text-xs font-normal text-white opacity-0 group-hover/ticket:opacity-100">
-                            Drag and drop into another folder
-                          </span>
-                          {ticketLabel}
-                        </p>
-                      )}
-                      <h3 className="text-lg font-semibold text-gray-900">
-                        {getLeadTitle(lead)}
-                      </h3>
-                      {getLeadCompany(lead) && (
-                        <p className="text-sm font-medium text-indigo-600 mt-1">
-                          {getLeadCompany(lead)}
-                        </p>
-                      )}
-                      <p className="text-xs text-gray-500 mt-2">
-                        Saved on {formatLeadDate(lead.createdAt)}
-                      </p>
-                      <LeadTextToggle lead={lead} />
-                    </div>
-
-                    <div className="flex flex-col gap-2 w-full sm:w-auto lg:min-w-[140px] lg:mr-4">
-                      <button
-                        type="button"
-                        onMouseDown={(event) => event.stopPropagation()}
-                        onClick={() => handleAnalyzeLead(lead)}
-                        className="bg-orange-600 hover:bg-orange-700 text-white font-semibold py-1 px-3 rounded-lg transition-colors text-xs"
-                      >
-                        Analyze This Lead
-                      </button>
-                      {(lead.sourceUrl || lead.url) && (
-                        <a
-                          href={lead.sourceUrl || lead.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onMouseDown={(event) => event.stopPropagation()}
-                          className="border border-indigo-300 text-indigo-700 hover:bg-indigo-50 font-semibold py-1 px-3 rounded-lg transition-colors text-center text-xs"
-                        >
-                          Open Source
-                        </a>
-                      )}
-                      <button
-                        type="button"
-                        onMouseDown={(event) => event.stopPropagation()}
-                        onClick={() => handleDeleteLead(lead)}
-                        disabled={deletingLeadId === lead.id}
-                        className="border border-red-300 text-red-700 hover:bg-red-50 font-semibold py-1 px-3 rounded-lg transition-colors text-xs disabled:opacity-50 disabled:cursor-not-allowed"
-                      >
-                        {deletingLeadId === lead.id ? "Deleting..." : "Delete"}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                );
-              })}
+                  lead={lead}
+                  highlighted={highlightLeadId === lead.id}
+                  onOpen={() => setOpenLeadId(lead.id)}
+                  onBackToTable={() => showLeadRow(lead)}
+                  onMoveTo={(folderId) => handleDropOnFolder(folderId, lead.id)}
+                  onAnalyze={() => handleAnalyzeLead(lead)}
+                  onDelete={() => handleDeleteLead(lead)}
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData("text/plain", lead.id);
+                    event.dataTransfer.effectAllowed = "move";
+                    setTicketDragImage(
+                      event,
+                      getLeadTicketLabel(lead) || getLeadTitle(lead)
+                    );
+                    setDraggingLeadId(lead.id);
+                    setMoveError("");
+                  }}
+                  onDragEnd={() => {
+                    clearTicketDragGhost();
+                    setDraggingLeadId(null);
+                    setDropFolderId(null);
+                  }}
+                />
+              ))}
             </div>
           )}
         </div>
       </div>
+
+      {openLead && (
+        <LeadPanel
+          lead={openLead}
+          onClose={() => setOpenLeadId(null)}
+          onAnalyze={() => handleAnalyzeLead(openLead)}
+          onMoveTo={(folderId) => handleDropOnFolder(folderId, openLead.id)}
+          onDelete={() => handleDeleteLead(openLead)}
+          deleting={deletingLeadId === openLead.id}
+        />
+      )}
 
       {showCreateLead && (
         <div
