@@ -219,6 +219,20 @@ function HowToUse() {
               number, company, role, status, the date you saved them and
               where they came from.
             </p>
+            <Bullets>
+              <li>
+                Click a job's <strong>ticket</strong>, <strong>company</strong>{" "}
+                or <strong>role</strong> to jump to its card. The card lights up
+                for a moment so you can spot it.
+              </li>
+              <li>
+                Click a job's <strong>status</strong> to open that folder.
+              </li>
+              <li>
+                On any card, the <strong>↑</strong> arrow takes you back to the
+                job's row in the table.
+              </li>
+            </Bullets>
 
             <SubHeading>The five status folders</SubHeading>
             <Bullets>
@@ -244,25 +258,35 @@ function HowToUse() {
                 hiring process.
               </li>
             </Bullets>
-            <p>Click a folder to see its job cards.</p>
+            <p>
+              Click a folder to see its job cards. Use the search box above
+              the cards to find a job by title, company or ticket number, and
+              the sort menu to order them by date or company.
+            </p>
 
             <SubHeading>Moving a job to another folder</SubHeading>
             <Bullets>
               <li>
-                Click the arrow on a card to move it to the next folder, or
+                Click the <strong>→</strong> arrow on a card to move it to the
+                next folder.
               </li>
               <li>
-                Drag the card by its ticket number (for example JOB-012) and
-                drop it on any folder.
+                Drag the card and drop it on any folder.
+              </li>
+              <li>
+                Or choose <strong>Move to</strong> in the card's{" "}
+                <strong>⋯</strong> menu or in its details panel. This also
+                works on phones and lets you move a job back.
               </li>
             </Bullets>
 
             <SubHeading>What you can do with a job card</SubHeading>
             <Bullets>
               <li>
-                <strong>Show text</strong>: read the full job description. From
-                there, <strong>Download as word file</strong> saves it as a
-                Word document.
+                <strong>Click the card</strong> (or <strong>Details →</strong>)
+                to open its details panel on the right. It shows the full job
+                description and all actions. Close it with ✕, by clicking
+                outside it, or with the Esc key.
               </li>
               <li>
                 <strong>Analyze This Lead</strong>: check how well your CV fits
@@ -279,10 +303,19 @@ function HowToUse() {
                 <strong>Open Source</strong>: open the original job ad.
               </li>
               <li>
+                <strong>Download as word file</strong>: save the job as a Word
+                document.
+              </li>
+              <li>
                 <strong>Delete</strong>: remove the job for good. You will be
                 asked to confirm.
               </li>
             </Bullets>
+            <p>
+              Analyze This Lead is on the card itself. Open Source, Download
+              and Delete are in the card's <strong>⋯</strong> menu and in the
+              details panel.
+            </p>
 
             <SubHeading>Adding a job by hand</SubHeading>
             <p>

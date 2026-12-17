@@ -295,7 +295,7 @@ function LeadCard({
       }}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      className={`group/card relative flex h-full min-h-[190px] flex-col rounded-xl border border-gray-200 bg-white p-4 shadow-sm cursor-pointer transition-shadow duration-500 hover:border-indigo-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+      className={`group/card relative flex h-full min-h-[190px] flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-sm cursor-pointer transition-shadow duration-500 hover:border-indigo-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
         highlighted ? "ring-4 ring-blue-400" : ""
       }`}
     >
@@ -1133,7 +1133,7 @@ function AIDashboard() {
           })}
         </div>
 
-        <div className="bg-white rounded-lg shadow-lg p-6">
+        <div className="bg-slate-100 rounded-lg shadow-lg p-6">
           <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <h2 className="text-xl font-semibold text-gray-900">
               {JOB_LEAD_FOLDERS.find((folder) => folder.id === activeFolder)?.label}{" "}
