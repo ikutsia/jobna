@@ -8,7 +8,11 @@ import {
   deleteUserJobLead,
   updateUserProfile,
 } from "../firebase/firestore";
-import { countLeadsInFolder } from "../utils/jobLeadFolders";
+import {
+  JOB_LEAD_FOLDERS,
+  countLeadsInFolder,
+  getLeadFolder,
+} from "../utils/jobLeadFolders";
 import { getLeadTicketLabel } from "../utils/jobLeadTickets";
 
 function LeadDescriptionPreview({ text }) {
@@ -617,6 +621,10 @@ function PersonalAccount() {
                     const leadCompany = getLeadCompany(lead);
                     const leadDescription = getLeadDescription(lead);
                     const ticketLabel = getLeadTicketLabel(lead);
+                    const folderLabel =
+                      JOB_LEAD_FOLDERS.find(
+                        (folder) => folder.id === getLeadFolder(lead)
+                      )?.label || "";
 
                     return (
                       <div
@@ -625,10 +633,19 @@ function PersonalAccount() {
                       >
                         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                           <div className="min-w-0">
-                            {ticketLabel && (
-                              <p className="text-xs font-semibold text-gray-500 mb-1">
-                                {ticketLabel}
-                              </p>
+                            {(ticketLabel || folderLabel) && (
+                              <div className="mb-2 flex flex-wrap items-center gap-2">
+                                {ticketLabel && (
+                                  <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700">
+                                    {ticketLabel}
+                                  </span>
+                                )}
+                                {folderLabel && (
+                                  <span className="rounded-md bg-gray-100 px-2 py-0.5 text-xs font-semibold text-gray-600">
+                                    {folderLabel}
+                                  </span>
+                                )}
+                              </div>
                             )}
                             <h4 className="text-lg font-semibold text-gray-900">
                               {leadTitle}
