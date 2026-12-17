@@ -221,6 +221,10 @@ function HowToUse() {
             </p>
             <Bullets>
               <li>
+                Use the <strong>search box</strong> above the table to find
+                jobs by ticket, company, role, status or source.
+              </li>
+              <li>
                 Click a job's <strong>ticket</strong>, <strong>company</strong>{" "}
                 or <strong>role</strong> to jump to its card. The card lights up
                 for a moment so you can spot it.
