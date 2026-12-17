@@ -610,6 +610,8 @@ function AIDashboard() {
   const [openLeadId, setOpenLeadId] = useState(null);
   const [folderQuery, setFolderQuery] = useState("");
   const [folderSort, setFolderSort] = useState("newest");
+  // Search above the job table.
+  const [tableQuery, setTableQuery] = useState("");
 
   useEffect(() => {
     let unsubscribeLeads = () => {};
@@ -685,6 +687,7 @@ function AIDashboard() {
 
   // The up arrow on a card: back to the job's row in the table.
   const showLeadRow = (lead) => {
+    setTableQuery("");
     setPendingScroll({ type: "row", leadId: lead.id });
   };
 
@@ -728,6 +731,24 @@ function AIDashboard() {
     if (ticketB == null) return -1;
     return ticketA - ticketB;
   });
+
+  // Rows keep their spreadsheet row number while the search hides others.
+  const tableSearch = tableQuery.trim().toLowerCase();
+  const tableRows = spreadsheetLeads
+    .map((lead, index) => ({ lead, rowNumber: index + 2 }))
+    .filter(
+      ({ lead }) =>
+        !tableSearch ||
+        [
+          getLeadTicketLabel(lead),
+          getLeadCompany(lead),
+          getLeadTitle(lead),
+          getLeadFolderLabel(lead),
+          getLeadSourceLabel(lead),
+        ]
+          .filter(Boolean)
+          .some((value) => value.toLowerCase().includes(tableSearch))
+    );
 
   const handleDropOnFolder = async (folderId, leadId) => {
     setDropFolderId(null);
@@ -923,9 +944,28 @@ function AIDashboard() {
           </Link>
         </div>
 
-        <h1 className="text-3xl font-bold text-gray-900 mb-2">
-          Your Job Tracker
-        </h1>
+        <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <h1 className="text-3xl font-bold text-gray-900">
+            Your Job Tracker
+          </h1>
+          {spreadsheetLeads.length > 0 && (
+            <div className="flex items-center gap-3">
+              {tableSearch && (
+                <span className="whitespace-nowrap text-sm text-gray-500">
+                  {tableRows.length} of {spreadsheetLeads.length}
+                </span>
+              )}
+              <input
+                type="search"
+                value={tableQuery}
+                onChange={(event) => setTableQuery(event.target.value)}
+                placeholder="Search ticket, company, role, status or source"
+                aria-label="Search the job table"
+                className="w-full rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 sm:w-80"
+              />
+            </div>
+          )}
+        </div>
 
         <div className="mb-8 overflow-x-auto border border-gray-300 rounded bg-white">
           <table className="w-full min-w-[720px] border-collapse text-sm">
@@ -970,8 +1010,27 @@ function AIDashboard() {
                     No saved job leads yet.
                   </td>
                 </tr>
+              ) : tableRows.length === 0 ? (
+                <tr>
+                  <th className="w-10 border border-gray-300 bg-gray-100 px-2 py-1 font-normal text-gray-500 text-center">
+                    2
+                  </th>
+                  <td
+                    colSpan={6}
+                    className="border border-gray-300 px-2 py-2 text-gray-500"
+                  >
+                    No jobs match “{tableQuery.trim()}”.{" "}
+                    <button
+                      type="button"
+                      onClick={() => setTableQuery("")}
+                      className="font-semibold text-indigo-600 hover:text-indigo-800"
+                    >
+                      Clear search
+                    </button>
+                  </td>
+                </tr>
               ) : (
-                spreadsheetLeads.map((lead, index) => (
+                tableRows.map(({ lead, rowNumber }) => (
                   <tr
                     key={lead.id}
                     id={`lead-row-${lead.id}`}
@@ -980,7 +1039,7 @@ function AIDashboard() {
                     }`}
                   >
                     <th className="w-10 border border-gray-300 bg-gray-100 px-2 py-1 font-normal text-gray-500 text-center">
-                      {index + 2}
+                      {rowNumber}
                     </th>
                     <td className="border border-gray-300 p-0 font-medium text-gray-900 whitespace-nowrap">
                       <button
