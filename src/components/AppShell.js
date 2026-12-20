@@ -31,10 +31,12 @@ function AppShell({ children }) {
       <nav className="bg-white shadow-lg">
         <div className="max-w-7xl mx-auto px-4">
           <div className="flex justify-between items-center h-12 md:h-16">
-            <Link to="/" className="shrink-0">
-              <h1 className="text-lg md:text-2xl font-bold text-blue-600">
-                jobna AI
-              </h1>
+            <Link to="/" className="shrink-0" aria-label="Jobna home">
+              <img
+                src="/jobna-logo.png"
+                alt="Jobna"
+                className="h-7 md:h-9 w-auto"
+              />
             </Link>
 
             <div className="hidden md:flex items-center space-x-4">
