@@ -9,7 +9,7 @@ const CONTACT_EMAIL = "jobna.ai.co@gmail.com";
 
 const SECTIONS = [
   { id: "getting-started", title: "Getting started" },
-  { id: "chrome-extension", title: "Saving jobs from LinkedIn" },
+  { id: "chrome-extension", title: "Saving jobs with the Chrome extension" },
   { id: "job-tracker", title: "Your Job Tracker" },
   { id: "match-analysis", title: "CV and job match analysis" },
   { id: "browse-jobs", title: "Browse Jobs" },
@@ -137,7 +137,7 @@ function HowToUse() {
           <Section
             id="chrome-extension"
             number={2}
-            title="Saving jobs from LinkedIn"
+            title="Saving jobs with the Chrome extension"
           >
             <p>
               The Jobna Chrome extension adds a button to LinkedIn job pages.
@@ -178,6 +178,15 @@ function HowToUse() {
               extension also downloads a Word file with the job's details to
               your Downloads folder, so you keep a copy even if the job ad is
               taken down.
+            </p>
+
+            <SubHeading>Saving from other job sites</SubHeading>
+            <p>
+              On other job sites, such as StepStone, Indeed, Devex or
+              ReliefWeb, open the job and click the <strong>Jobna icon</strong>{" "}
+              in Chrome's toolbar, next to the address bar. (Can't see it?
+              Click the puzzle-piece icon and pin Jobna.) A message on the page
+              confirms the save.
             </p>
 
             <SubHeading>If saving doesn't work</SubHeading>
