@@ -17,6 +17,7 @@ const {
   MONTHLY_EXTRACTIONS,
 } = require("./_shared/profileCommon");
 
+const EXTENSION_ORIGIN = "chrome-extension://ogdciaclgeoomemcfmfhjdonkmmhhaei";
 const MAX_CV_LENGTH = 30000;
 const MAX_BODY_BYTES = 200000;
 
@@ -34,7 +35,10 @@ exports.handler = async (event) => {
   if (!["GET", "POST", "DELETE"].includes(method)) {
     return json(405, { success: false, error: "Method Not Allowed" });
   }
-  if (origin && !isAllowedOrigin(origin)) {
+  // The Jobna Chrome extension may read the profile (to fill application
+  // forms), but never change it.
+  const fromExtension = origin === EXTENSION_ORIGIN && method === "GET";
+  if (origin && !fromExtension && !isAllowedOrigin(origin)) {
     return json(403, { success: false, error: "Origin not allowed" });
   }
 
