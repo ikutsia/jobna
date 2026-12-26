@@ -498,6 +498,23 @@ function PersonalAccount() {
                 </div>
               )}
             </div>
+
+            {/* My Profile: the details used to fill job application forms */}
+            <div className="mt-6 bg-white rounded-lg shadow-lg p-6 hover:shadow-xl hover:scale-[1.02] transition-[transform,box-shadow]">
+              <h2 className="text-xl font-semibold text-gray-900 mb-2">
+                My Profile
+              </h2>
+              <p className="text-sm text-gray-600 mb-4">
+                Your CV details, checked by you, ready for filling in job
+                application forms.
+              </p>
+              <button
+                onClick={() => navigate("/profile")}
+                className="w-full bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg transition-colors duration-200"
+              >
+                Open My Profile
+              </button>
+            </div>
           </div>
 
           {/* Center Column - AI Dashboard and Quick Actions */}

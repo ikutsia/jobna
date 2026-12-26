@@ -510,3 +510,55 @@ export const getCollectionCount = async (collectionName) => {
     return 0;
   }
 };
+
+// ---------------------------------------------------------------------------
+// Applicant profile (My Profile page). Stored server-side only: every call
+// goes through a Netlify function that checks the sign-in.
+// ---------------------------------------------------------------------------
+
+async function callProfileFunction(user, name, { method = "POST", body } = {}) {
+  if (!user) {
+    return { success: false, error: "Please log in again." };
+  }
+  try {
+    const idToken = await user.getIdToken();
+    const response = await fetch(`/.netlify/functions/${name}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        ...(body ? { "Content-Type": "application/json" } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.success) {
+      return {
+        ...data,
+        success: false,
+        error: data.error || "Something went wrong. Please try again.",
+      };
+    }
+    return data;
+  } catch (error) {
+    console.error(`${name} error:`, error);
+    return {
+      success: false,
+      error: "Could not reach Jobna. Check your connection and try again.",
+    };
+  }
+}
+
+/** { success, profile (or null), cvFileName, updatedAt, extractionsLeft } */
+export const getApplicantProfile = (user) =>
+  callProfileFunction(user, "applicant-profile", { method: "GET" });
+
+/** fields: { profile, cvText?, cvFileName? } */
+export const saveApplicantProfile = (user, fields) =>
+  callProfileFunction(user, "applicant-profile", { body: fields });
+
+export const deleteApplicantProfile = (user) =>
+  callProfileFunction(user, "applicant-profile", { method: "DELETE" });
+
+/** Reads the CV with AI: { success, profile, extractionsLeft } */
+export const extractApplicantProfile = (user, cvText) =>
+  callProfileFunction(user, "extract-profile", { body: { cvText } });

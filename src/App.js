@@ -12,6 +12,7 @@ import BrowseJobs from "./components/BrowseJobs";
 import AIDashboard from "./components/AIDashboard";
 import AppShell from "./components/AppShell";
 import HowToUse from "./components/HowToUse";
+import MyProfile from "./components/MyProfile";
 
 function HomePage() {
   return (
@@ -103,6 +104,7 @@ function App() {
           <Route path="/browse-jobs" element={<BrowseJobs />} />
           <Route path="/ai-dashboard" element={<AIDashboard />} />
           <Route path="/how-to-use" element={<HowToUse />} />
+          <Route path="/profile" element={<MyProfile />} />
         </Routes>
       </AppShell>
     </Router>
