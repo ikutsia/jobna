@@ -13,6 +13,8 @@ import AIDashboard from "./components/AIDashboard";
 import AppShell from "./components/AppShell";
 import HowToUse from "./components/HowToUse";
 import MyProfile from "./components/MyProfile";
+import Impressum from "./components/Impressum";
+import Contact from "./components/Contact";
 
 function HomePage() {
   return (
@@ -105,6 +107,8 @@ function App() {
           <Route path="/ai-dashboard" element={<AIDashboard />} />
           <Route path="/how-to-use" element={<HowToUse />} />
           <Route path="/profile" element={<MyProfile />} />
+          <Route path="/impressum" element={<Impressum />} />
+          <Route path="/contact" element={<Contact />} />
         </Routes>
       </AppShell>
     </Router>

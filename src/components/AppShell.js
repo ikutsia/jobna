@@ -234,6 +234,20 @@ function AppShell({ children }) {
               >
                 Privacy Policy
               </Link>
+              <span className="text-gray-400 text-sm hidden sm:inline">•</span>
+              <Link
+                to="/impressum"
+                className="text-gray-400 hover:text-blue-400 transition-colors duration-200 text-sm"
+              >
+                Impressum
+              </Link>
+              <span className="text-gray-400 text-sm hidden sm:inline">•</span>
+              <Link
+                to="/contact"
+                className="text-gray-400 hover:text-blue-400 transition-colors duration-200 text-sm"
+              >
+                Contact
+              </Link>
               {user && (
                 <>
                   <span className="text-gray-400 text-sm hidden sm:inline">

@@ -3,6 +3,9 @@ import { Link, useNavigate } from "react-router-dom";
 import { registerUser } from "../firebase/auth";
 import { isEmailWhitelisted } from "../firebase/firestore";
 
+// Youngest allowed birth year: people turning 18 this year.
+const LATEST_BIRTH_YEAR = new Date().getFullYear() - 18;
+
 function SignUp() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
@@ -73,8 +76,17 @@ function SignUp() {
       newErrors.confirmPassword = "Passwords do not match";
     }
 
+    // Jobna is for adults only (the AI service it uses requires 18+). The
+    // year list only offers years that make you 18 this year or older.
+    if (!formData.yearOfBirth) {
+      newErrors.yearOfBirth = "Please select your year of birth";
+    } else if (Number(formData.yearOfBirth) > LATEST_BIRTH_YEAR) {
+      newErrors.yearOfBirth = "You must be at least 18 to use Jobna";
+    }
+
     if (!formData.agreeToTerms) {
-      newErrors.agreeToTerms = "You must agree to the terms and conditions";
+      newErrors.agreeToTerms =
+        "Please agree to the Terms of Service to continue";
     }
 
     setErrors(newErrors);
@@ -101,7 +113,7 @@ function SignUp() {
         if (!whitelistResult.allowed) {
           setIsWhitelistError(true);
           setSubmitError(
-            "Thanks for your interest! Jobilot is in a closed beta. This email isn’t on the beta whitelist."
+            "Thanks for your interest! Jobna is in a closed beta. This email isn’t on the beta whitelist."
           );
           return;
         }
@@ -541,7 +553,7 @@ function SignUp() {
                   htmlFor="yearOfBirth"
                   className="block text-sm font-medium text-gray-700 mb-2"
                 >
-                  Year of Birth
+                  Year of Birth *
                 </label>
                 <select
                   id="yearOfBirth"
@@ -551,8 +563,8 @@ function SignUp() {
                   className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-colors"
                 >
                   <option value="">Select year</option>
-                  {Array.from({ length: 2014 - 1918 + 1 }, (_, i) => {
-                    const year = 2014 - i;
+                  {Array.from({ length: LATEST_BIRTH_YEAR - 1920 + 1 }, (_, i) => {
+                    const year = LATEST_BIRTH_YEAR - i;
                     return (
                       <option key={year} value={year}>
                         {year}
@@ -560,6 +572,11 @@ function SignUp() {
                     );
                   })}
                 </select>
+                {errors.yearOfBirth && (
+                  <p className="mt-1 text-sm text-red-600">
+                    {errors.yearOfBirth}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -629,12 +646,12 @@ function SignUp() {
                 <label htmlFor="agreeToTerms" className="text-gray-700">
                   I agree to the{" "}
                   <Link
-                    to="/terms-of-service"
+                    to="/terms-of-service?from=signup"
                     className="text-blue-600 hover:text-blue-500 font-medium underline"
                   >
                     Terms of Service
                   </Link>{" "}
-                  and{" "}
+                  and have read the{" "}
                   <Link
                     to="/privacy-policy?from=signup"
                     className="text-blue-600 hover:text-blue-500 font-medium underline"

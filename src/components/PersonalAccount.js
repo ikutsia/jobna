@@ -14,6 +14,7 @@ import {
   getLeadFolder,
 } from "../utils/jobLeadFolders";
 import { getLeadTicketLabel } from "../utils/jobLeadTickets";
+import DeleteAccount from "./DeleteAccount";
 
 function LeadDescriptionPreview({ text }) {
   const description = text || "No description available.";
@@ -795,6 +796,8 @@ function PersonalAccount() {
             </div>
           </div>
         </div>
+
+        <DeleteAccount user={user} />
       </div>
 
       {leadToDelete && (

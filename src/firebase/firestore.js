@@ -562,3 +562,10 @@ export const deleteApplicantProfile = (user) =>
 /** Reads the CV with AI: { success, profile, extractionsLeft } */
 export const extractApplicantProfile = (user, cvText) =>
   callProfileFunction(user, "extract-profile", { body: { cvText } });
+
+/**
+ * Deletes the user's account and all their data on the server
+ * (functions/delete-account.js). confirm must be "DELETE".
+ */
+export const deleteAccount = (user, confirm) =>
+  callProfileFunction(user, "delete-account", { body: { confirm } });
