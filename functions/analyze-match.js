@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const { getAdmin, getBearerToken } = require("./_shared/firebaseAdmin");
+const { isWhitelisted } = require("./_shared/whitelist");
 const {
   analyzeMatch,
   AnalysisError,
@@ -202,8 +203,9 @@ exports.handler = async (event) => {
   }
 
   let uid;
+  let decoded;
   try {
-    const decoded = await firebaseAdmin.auth().verifyIdToken(idToken);
+    decoded = await firebaseAdmin.auth().verifyIdToken(idToken);
     uid = decoded.uid;
   } catch (error) {
     return respond(401, {
@@ -212,6 +214,13 @@ exports.handler = async (event) => {
     });
   }
   timer.mark("login");
+
+  if (!(await isWhitelisted(firebaseAdmin, decoded))) {
+    return respond(403, {
+      success: false,
+      error: "This account isn't on the Jobna beta list.",
+    });
+  }
 
   let payload;
   try {

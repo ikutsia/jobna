@@ -2,6 +2,7 @@
 // Firestore rules don't let the browser change these fields, so the change
 // goes through here, where the owner is checked.
 const { getAdmin, getBearerToken } = require("./_shared/firebaseAdmin");
+const { isWhitelisted } = require("./_shared/whitelist");
 
 const ALLOWED_ORIGINS = ["https://jobna.app", "https://www.jobna.app"];
 const DEV_ORIGINS = ["http://localhost:3000", "http://localhost:8888"];
@@ -76,12 +77,21 @@ exports.handler = async (event) => {
   }
 
   let uid;
+  let decoded;
   try {
-    uid = (await firebaseAdmin.auth().verifyIdToken(idToken)).uid;
+    decoded = await firebaseAdmin.auth().verifyIdToken(idToken);
+    uid = decoded.uid;
   } catch {
     return json(401, {
       success: false,
       error: "Your sign-in has expired. Please log in again.",
+    });
+  }
+
+  if (!(await isWhitelisted(firebaseAdmin, decoded))) {
+    return json(403, {
+      success: false,
+      error: "This account isn't on the Jobna beta list.",
     });
   }
 

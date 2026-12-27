@@ -1,4 +1,5 @@
 const { getAdmin, getBearerToken } = require("./_shared/firebaseAdmin");
+const { isWhitelisted } = require("./_shared/whitelist");
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -74,14 +75,22 @@ exports.handler = async (event) => {
   }
 
   let uid;
+  let decoded;
   try {
-    const decoded = await firebaseAdmin.auth().verifyIdToken(idToken);
+    decoded = await firebaseAdmin.auth().verifyIdToken(idToken);
     uid = decoded.uid;
   } catch (error) {
     console.error("ID token verification failed:", error);
     return json(401, {
       success: false,
       error: "Invalid or expired sign-in. Open jobna.app and sign in again.",
+    });
+  }
+
+  if (!(await isWhitelisted(firebaseAdmin, decoded))) {
+    return json(403, {
+      success: false,
+      error: "This account isn't on the Jobna beta list.",
     });
   }
 

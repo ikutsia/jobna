@@ -7,6 +7,7 @@
 // Profiles live in applicant_profiles/{uid}, which browsers can't reach
 // directly: every read and write comes through here, after the sign-in check.
 const { getAdmin, getBearerToken } = require("./_shared/firebaseAdmin");
+const { isWhitelisted } = require("./_shared/whitelist");
 const { cleanProfile } = require("./_shared/applicantProfile");
 const {
   isAllowedOrigin,
@@ -59,12 +60,21 @@ exports.handler = async (event) => {
   }
 
   let uid;
+  let decoded;
   try {
-    uid = (await firebaseAdmin.auth().verifyIdToken(idToken)).uid;
+    decoded = await firebaseAdmin.auth().verifyIdToken(idToken);
+    uid = decoded.uid;
   } catch {
     return json(401, {
       success: false,
       error: "Your sign-in has expired. Please log in again.",
+    });
+  }
+
+  if (!(await isWhitelisted(firebaseAdmin, decoded))) {
+    return json(403, {
+      success: false,
+      error: "This account isn't on the Jobna beta list.",
     });
   }
 

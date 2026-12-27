@@ -4,6 +4,7 @@
 //
 // POST { cvText }  ->  { success, profile, extractionsLeft }
 const { getAdmin, getBearerToken } = require("./_shared/firebaseAdmin");
+const { isWhitelisted } = require("./_shared/whitelist");
 const {
   extractProfileFromCv,
   ExtractError,
@@ -132,12 +133,21 @@ exports.handler = async (event) => {
   }
 
   let uid;
+  let decoded;
   try {
-    uid = (await firebaseAdmin.auth().verifyIdToken(idToken)).uid;
+    decoded = await firebaseAdmin.auth().verifyIdToken(idToken);
+    uid = decoded.uid;
   } catch {
     return json(401, {
       success: false,
       error: "Your sign-in has expired. Please log in again.",
+    });
+  }
+
+  if (!(await isWhitelisted(firebaseAdmin, decoded))) {
+    return json(403, {
+      success: false,
+      error: "This account isn't on the Jobna beta list.",
     });
   }
 
