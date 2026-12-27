@@ -33,7 +33,7 @@ function DeleteAccount({ user }) {
       localStorage.removeItem(key)
     );
     await logoutUser(); // also disconnects the Chrome extension
-    navigate("/", { replace: true });
+    navigate("/account-deleted", { replace: true, state: { deleted: true } });
   };
 
   if (!user) return null;

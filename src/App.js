@@ -15,6 +15,7 @@ import HowToUse from "./components/HowToUse";
 import MyProfile from "./components/MyProfile";
 import Impressum from "./components/Impressum";
 import Contact from "./components/Contact";
+import AccountDeleted from "./components/AccountDeleted";
 
 function HomePage() {
   return (
@@ -109,6 +110,7 @@ function App() {
           <Route path="/profile" element={<MyProfile />} />
           <Route path="/impressum" element={<Impressum />} />
           <Route path="/contact" element={<Contact />} />
+          <Route path="/account-deleted" element={<AccountDeleted />} />
         </Routes>
       </AppShell>
     </Router>
