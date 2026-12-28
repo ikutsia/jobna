@@ -32,6 +32,23 @@ const OWNED_COLLECTIONS = [
 
 const BATCH_SIZE = 400;
 
+// Deletes every CV file the user uploaded (cv_versions/{uid}/...). Returns the
+// number removed. When no Storage bucket is configured, there is nothing to
+// clean up, so it returns 0.
+async function deleteUserCvFiles(firebaseAdmin, uid) {
+  if (!process.env.FIREBASE_STORAGE_BUCKET) {
+    return 0;
+  }
+  const bucket = firebaseAdmin.storage().bucket();
+  const prefix = `cv_versions/${uid}/`;
+  const [files] = await bucket.getFiles({ prefix });
+  if (!files.length) {
+    return 0;
+  }
+  await Promise.all(files.map((file) => file.delete()));
+  return files.length;
+}
+
 async function deleteOwned(db, collection, uid) {
   let count = 0;
   // Fetch and delete in pages until none are left.
@@ -116,6 +133,10 @@ exports.handler = async (event) => {
     PER_USER_DOCS.forEach((name) => {
       deleted[name] = 1;
     });
+
+    // Uploaded CV files. Done before the sign-in account is removed, so a
+    // failure here can be retried: the user can log in again and try once more.
+    deleted.cv_files = await deleteUserCvFiles(firebaseAdmin, uid);
   } catch (error) {
     console.error("Account data deletion failed:", error.message);
     return json(500, {

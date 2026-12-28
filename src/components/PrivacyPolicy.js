@@ -13,7 +13,7 @@ import {
 
 function PrivacyPolicy() {
   return (
-    <LegalPage title="Privacy Policy" updated="December 26, 2026">
+    <LegalPage title="Privacy Policy" updated="December 28, 2026">
       <Section title="1. Who is responsible">
         <p>
           Jobna (the website jobna.app and the Jobna Chrome extension) is
@@ -148,6 +148,12 @@ function PrivacyPolicy() {
             For each job you save: job title, company, job description, the
             site it came from, its web address, and your status and changes.
           </p>
+          <p>
+            You may also attach, to any saved job, the cover letter (as text)
+            and the CV file (PDF or Word) you submitted, so you have a record of
+            what you sent. CV files are held in Google Firebase Storage. Both are
+            deleted when you remove them, delete the job, or delete your account.
+          </p>
           <Basis>performance of our contract (Art. 6(1)(b)).</Basis>
         </SubSection>
 
@@ -248,8 +254,8 @@ function PrivacyPolicy() {
           head={["Provider", "What for"]}
           rows={[
             [
-              "Google (Firebase Authentication, Cloud Firestore)",
-              "Sign-in, and storing account data, reports, saved jobs and profiles",
+              "Google (Firebase Authentication, Cloud Firestore, Storage)",
+              "Sign-in, and storing account data, reports, saved jobs, profiles and submitted CV files",
             ],
             [
               "Google (Gemini API)",
@@ -281,6 +287,10 @@ function PrivacyPolicy() {
             ["Account data", "You delete your account"],
             ["Saved jobs and reports", "You delete them, or your account"],
             [
+              "Cover letters and CV files attached to a job",
+              "You remove them, delete the job, or delete your account",
+            ],
+            [
               "My Profile, including the CV text it was made from",
               "You delete the profile, or your account",
             ],
@@ -306,7 +316,8 @@ function PrivacyPolicy() {
           <Link to="/account" className="text-blue-600 underline">
             My Account
           </Link>{" "}
-          page (at the bottom). This deletes your account, profile, saved jobs,
+          page (at the bottom). This deletes your account, profile, saved jobs
+          (including any cover letters and CV files you attached to them),
           reports and usage counts straight away. Word files the extension
           saved on your computer stay there. You can also ask us by email.
         </p>

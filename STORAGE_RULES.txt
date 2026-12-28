@@ -1,0 +1,29 @@
+rules_version = '2';
+
+// Firebase Storage rules for Jobna.
+// Paste this into the Firebase console: Build -> Storage -> Rules.
+//
+// Saved-application CV files live under cv_versions/{uid}/{leadId}/<file>.
+// Each user can only reach their own folder. Uploads are capped at 5 MB and
+// limited to PDF and Word documents.
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    match /cv_versions/{userId}/{leadId}/{fileName} {
+      allow read, delete: if request.auth != null
+        && request.auth.uid == userId;
+
+      allow write: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches(
+             'application/pdf|application/msword|application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+           );
+    }
+
+    // Everything else is closed.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

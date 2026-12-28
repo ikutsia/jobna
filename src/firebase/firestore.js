@@ -14,7 +14,13 @@ import {
   runTransaction,
   onSnapshot,
 } from "firebase/firestore";
-import { db } from "./config";
+import {
+  ref as storageRef,
+  uploadBytes,
+  getDownloadURL,
+  deleteObject,
+} from "firebase/storage";
+import { db, storage } from "./config";
 import { parseLeadTicketNumber } from "../utils/jobLeadTickets";
 
 /**
@@ -397,11 +403,158 @@ export const deleteUserJobLead = async (uid, leadId) => {
       };
     }
 
+    // Remove the attached CV file from Storage first, so deleting a card never
+    // leaves an orphaned document behind. A missing file is not an error.
+    const cvStoragePath = leadSnap.data().cvStoragePath;
+    if (cvStoragePath) {
+      try {
+        await deleteObject(storageRef(storage, cvStoragePath));
+      } catch (storageError) {
+        if (storageError?.code !== "storage/object-not-found") {
+          console.error("Delete job lead CV file error:", storageError);
+        }
+      }
+    }
+
     await deleteDoc(leadRef);
     // Ticket numbers are never reused; lastTicketNumber is left unchanged.
     return { success: true };
   } catch (error) {
     console.error("Delete job lead error:", error);
+    return { success: false, error: error.message };
+  }
+};
+
+// Saved-application attachments: one cover letter (text) and one CV file per
+// job card. Files live in Storage at cv_versions/{uid}/{leadId}/<file>.
+export const MAX_CV_BYTES = 5 * 1024 * 1024; // 5 MB
+export const ALLOWED_CV_TYPES = {
+  "application/pdf": "pdf",
+  "application/msword": "doc",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+    "docx",
+};
+
+// Confirms the card exists and belongs to this user. Returns the lead ref.
+const getOwnedLeadRef = async (uid, leadId) => {
+  if (!uid || !leadId) {
+    throw new Error("Missing user or lead id");
+  }
+  const leadRef = doc(db, "job_leads", leadId);
+  const leadSnap = await getDoc(leadRef);
+  if (!leadSnap.exists()) {
+    throw new Error("Job lead not found");
+  }
+  if (leadSnap.data().userId !== uid) {
+    throw new Error("You can only change your own job leads");
+  }
+  return { leadRef, data: leadSnap.data() };
+};
+
+// Saves (or clears) the cover letter text on a job card.
+export const saveJobLeadCoverLetter = async (uid, leadId, coverLetter) => {
+  try {
+    const { leadRef } = await getOwnedLeadRef(uid, leadId);
+    const text = typeof coverLetter === "string" ? coverLetter : "";
+    await updateDoc(leadRef, {
+      coverLetter: text,
+      coverLetterUpdatedAt: serverTimestamp(),
+    });
+    return { success: true };
+  } catch (error) {
+    console.error("Save cover letter error:", error);
+    return { success: false, error: error.message };
+  }
+};
+
+// Uploads a CV file for a job card, replacing any file already there, and
+// records its details on the card.
+export const uploadJobLeadCv = async (uid, leadId, file) => {
+  try {
+    if (!file) {
+      return { success: false, error: "No file selected" };
+    }
+    if (!ALLOWED_CV_TYPES[file.type]) {
+      return {
+        success: false,
+        error: "Please upload a PDF or Word document (.pdf, .doc, .docx).",
+      };
+    }
+    if (file.size > MAX_CV_BYTES) {
+      return { success: false, error: "The file is larger than 5 MB." };
+    }
+
+    const { leadRef, data } = await getOwnedLeadRef(uid, leadId);
+
+    // Remove an older file first: it may have a different name, which would
+    // otherwise leave it orphaned in Storage.
+    if (data.cvStoragePath) {
+      try {
+        await deleteObject(storageRef(storage, data.cvStoragePath));
+      } catch (storageError) {
+        if (storageError?.code !== "storage/object-not-found") {
+          console.error("Replace CV: old file delete error:", storageError);
+        }
+      }
+    }
+
+    const path = `cv_versions/${uid}/${leadId}/${file.name}`;
+    const fileRef = storageRef(storage, path);
+    await uploadBytes(fileRef, file, { contentType: file.type });
+
+    await updateDoc(leadRef, {
+      cvFileName: file.name,
+      cvStoragePath: path,
+      cvSize: file.size,
+      cvContentType: file.type,
+      cvUpdatedAt: serverTimestamp(),
+    });
+
+    return { success: true, cvFileName: file.name };
+  } catch (error) {
+    console.error("Upload CV error:", error);
+    return { success: false, error: error.message };
+  }
+};
+
+// Returns a short-lived download URL for a card's CV file.
+export const getJobLeadCvUrl = async (uid, leadId) => {
+  try {
+    const { data } = await getOwnedLeadRef(uid, leadId);
+    if (!data.cvStoragePath) {
+      return { success: false, error: "No CV saved for this job." };
+    }
+    const url = await getDownloadURL(storageRef(storage, data.cvStoragePath));
+    return { success: true, url, cvFileName: data.cvFileName || "cv" };
+  } catch (error) {
+    console.error("Get CV URL error:", error);
+    return { success: false, error: error.message };
+  }
+};
+
+// Removes a card's CV file from Storage and clears its details on the card.
+export const removeJobLeadCv = async (uid, leadId) => {
+  try {
+    const { leadRef, data } = await getOwnedLeadRef(uid, leadId);
+    if (data.cvStoragePath) {
+      try {
+        await deleteObject(storageRef(storage, data.cvStoragePath));
+      } catch (storageError) {
+        if (storageError?.code !== "storage/object-not-found") {
+          console.error("Remove CV file error:", storageError);
+        }
+      }
+    }
+    await updateDoc(leadRef, {
+      cvFileName: null,
+      cvStoragePath: null,
+      cvSize: null,
+      cvContentType: null,
+      cvUpdatedAt: serverTimestamp(),
+    });
+    return { success: true };
+  } catch (error) {
+    console.error("Remove CV error:", error);
     return { success: false, error: error.message };
   }
 };

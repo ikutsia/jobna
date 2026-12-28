@@ -15,7 +15,10 @@ service cloud.firestore {
       allow update: if request.auth != null
         && resource.data.userId == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['folder', 'folderUpdatedAt', 'ticketNumber'])
+             .hasOnly(['folder', 'folderUpdatedAt', 'ticketNumber',
+                       'coverLetter', 'coverLetterUpdatedAt',
+                       'cvFileName', 'cvStoragePath', 'cvSize',
+                       'cvContentType', 'cvUpdatedAt'])
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['ticketNumber'])
             || resource.data.get('ticketNumber', null) == null);
     }

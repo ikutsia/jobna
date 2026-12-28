@@ -8,6 +8,10 @@ import {
   deleteUserJobLead,
   createManualJobLead,
   updateJobLeadDetails,
+  saveJobLeadCoverLetter,
+  uploadJobLeadCv,
+  getJobLeadCvUrl,
+  removeJobLeadCv,
 } from "../firebase/firestore";
 import {
   JOB_LEAD_FOLDERS,
@@ -369,6 +373,183 @@ function LeadCard({
 }
 
 // The side panel with the full job and all its actions.
+function formatFileSize(bytes) {
+  const n = Number(bytes);
+  if (!n) return "";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+// The cover letter and CV you submitted for this job. Shown inside the lead
+// details panel. Writes go straight to Firestore/Storage via the helpers; the
+// live job-lead subscription refreshes the panel with the new values.
+function LeadAttachments({ lead }) {
+  const [coverDraft, setCoverDraft] = useState(lead.coverLetter || "");
+  const [coverSaving, setCoverSaving] = useState(false);
+  const [coverSaved, setCoverSaved] = useState(false);
+  const [coverError, setCoverError] = useState("");
+
+  const [cvBusy, setCvBusy] = useState(false);
+  const [cvError, setCvError] = useState("");
+  const fileInputRef = useRef(null);
+
+  const user = auth.currentUser;
+  const hasCv = Boolean(lead.cvStoragePath);
+  const coverDirty = coverDraft !== (lead.coverLetter || "");
+
+  const saveCover = async () => {
+    if (!user) return;
+    setCoverSaving(true);
+    setCoverError("");
+    setCoverSaved(false);
+    const result = await saveJobLeadCoverLetter(user.uid, lead.id, coverDraft);
+    setCoverSaving(false);
+    if (result.success) {
+      setCoverSaved(true);
+    } else {
+      setCoverError(result.error || "Could not save the cover letter.");
+    }
+  };
+
+  const onPickFile = async (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    if (!file || !user) return;
+    setCvBusy(true);
+    setCvError("");
+    const result = await uploadJobLeadCv(user.uid, lead.id, file);
+    setCvBusy(false);
+    if (!result.success) {
+      setCvError(result.error || "Could not upload the file.");
+    }
+  };
+
+  const downloadCv = async () => {
+    if (!user) return;
+    setCvBusy(true);
+    setCvError("");
+    const result = await getJobLeadCvUrl(user.uid, lead.id);
+    setCvBusy(false);
+    if (result.success) {
+      window.open(result.url, "_blank", "noopener,noreferrer");
+    } else {
+      setCvError(result.error || "Could not open the file.");
+    }
+  };
+
+  const removeCv = async () => {
+    if (!user) return;
+    setCvBusy(true);
+    setCvError("");
+    const result = await removeJobLeadCv(user.uid, lead.id);
+    setCvBusy(false);
+    if (!result.success) {
+      setCvError(result.error || "Could not remove the file.");
+    }
+  };
+
+  return (
+    <div className="mb-6 rounded-xl border border-gray-200 bg-gray-50 p-4">
+      <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-500">
+        Application files
+      </h3>
+
+      {/* CV version */}
+      <div className="mb-4">
+        <p className="mb-1 text-sm font-medium text-gray-700">Submitted CV</p>
+        {hasCv ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-sm text-gray-700 ring-1 ring-gray-200">
+              <svg className="h-4 w-4 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+              </svg>
+              {lead.cvFileName || "CV file"}
+              {lead.cvSize ? ` · ${formatFileSize(lead.cvSize)}` : ""}
+            </span>
+            <button
+              type="button"
+              onClick={downloadCv}
+              disabled={cvBusy}
+              className="rounded-lg border border-indigo-300 px-3 py-1 text-sm font-semibold text-indigo-700 transition-colors hover:bg-indigo-50 disabled:opacity-50"
+            >
+              Download
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={cvBusy}
+              className="rounded-lg border border-gray-300 px-3 py-1 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-100 disabled:opacity-50"
+            >
+              Replace
+            </button>
+            <button
+              type="button"
+              onClick={removeCv}
+              disabled={cvBusy}
+              className="rounded-lg border border-red-300 px-3 py-1 text-sm font-semibold text-red-700 transition-colors hover:bg-red-50 disabled:opacity-50"
+            >
+              Remove
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={cvBusy}
+            className="rounded-lg border border-indigo-300 px-3 py-1.5 text-sm font-semibold text-indigo-700 transition-colors hover:bg-indigo-50 disabled:opacity-50"
+          >
+            {cvBusy ? "Working..." : "Upload CV (PDF or Word, max 5 MB)"}
+          </button>
+        )}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          onChange={onPickFile}
+          className="hidden"
+        />
+        {cvError && <p className="mt-1 text-sm text-red-600">{cvError}</p>}
+      </div>
+
+      {/* Cover letter */}
+      <div>
+        <label
+          htmlFor={`cover-${lead.id}`}
+          className="mb-1 block text-sm font-medium text-gray-700"
+        >
+          Cover letter
+        </label>
+        <textarea
+          id={`cover-${lead.id}`}
+          value={coverDraft}
+          onChange={(event) => {
+            setCoverDraft(event.target.value);
+            setCoverSaved(false);
+          }}
+          rows={6}
+          placeholder="Paste or write the cover letter you sent for this job."
+          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+        />
+        <div className="mt-2 flex items-center gap-3">
+          <button
+            type="button"
+            onClick={saveCover}
+            disabled={coverSaving || !coverDirty}
+            className="rounded-lg bg-indigo-600 px-4 py-1.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 disabled:opacity-50"
+          >
+            {coverSaving ? "Saving..." : "Save cover letter"}
+          </button>
+          {coverSaved && !coverDirty && (
+            <span className="text-sm text-green-700">Saved</span>
+          )}
+          {coverError && <span className="text-sm text-red-600">{coverError}</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function LeadPanel({ lead, onClose, onAnalyze, onMoveTo, onDelete, deleting }) {
   const closeButtonRef = useRef(null);
   const [shown, setShown] = useState(false);
@@ -593,6 +774,7 @@ function LeadPanel({ lead, onClose, onAnalyze, onMoveTo, onDelete, deleting }) {
         </div>
 
         <div className="flex-1 overflow-y-auto p-6">
+          <LeadAttachments lead={lead} />
           <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-400">
             Job description
           </h3>

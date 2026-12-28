@@ -18,8 +18,14 @@ function getAdmin() {
     credentials.private_key = credentials.private_key.replace(/\\n/g, "\n");
   }
 
+  // The Storage bucket is needed to delete a user's uploaded CV files when
+  // they delete their account. Set FIREBASE_STORAGE_BUCKET in Netlify to the
+  // bucket name shown in the Firebase console (e.g.
+  // jobna-451c2.firebasestorage.app). Without it, Storage cleanup is skipped.
+  const storageBucket = process.env.FIREBASE_STORAGE_BUCKET;
   admin.initializeApp({
     credential: admin.credential.cert(credentials),
+    ...(storageBucket ? { storageBucket } : {}),
   });
   // Plain HTTPS requests instead of a gRPC connection: much quicker to start
   // on a freshly started server. Only live listeners (onSnapshot) need gRPC,
