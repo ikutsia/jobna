@@ -164,6 +164,10 @@ function SignUp() {
               ? "Create your account to continue with your CV upload and analysis"
               : "Create your account and start your journey to landing your dream job"}
           </p>
+          <p className="mt-3 text-sm font-medium text-green-700">
+            Free during beta. Jobna is free while in closed beta. Pricing may
+            come later; we'll give clear notice first.
+          </p>
         </div>
 
         {/* Sign Up Form */}

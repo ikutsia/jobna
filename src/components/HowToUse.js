@@ -114,6 +114,10 @@ function HowToUse() {
               Jobna is in a closed beta. To create an account, your email
               address has to be on the beta list.
             </p>
+            <p>
+              <strong>Free during beta.</strong> Jobna is free while in closed
+              beta. Pricing may come later; we'll give clear notice first.
+            </p>
             <Steps>
               <li>
                 Not invited yet? Apply with the{" "}
