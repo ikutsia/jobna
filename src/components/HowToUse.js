@@ -12,6 +12,8 @@ const SECTIONS = [
   { id: "chrome-extension", title: "Saving jobs with the Chrome extension" },
   { id: "job-tracker", title: "Your Job Tracker" },
   { id: "match-analysis", title: "CV and job match analysis" },
+  { id: "my-profile", title: "Your profile and master CV" },
+  { id: "application-filler", title: "Filling in application forms" },
   { id: "browse-jobs", title: "Browse Jobs" },
   { id: "privacy", title: "Your data" },
   { id: "faq", title: "Questions and problems" },
@@ -84,8 +86,8 @@ function HowToUse() {
             How to use Jobna
           </h1>
           <p className="text-lg text-gray-600">
-            Save jobs, track your applications and check how well your CV fits
-            a job.
+            Save jobs, track your applications, check how well your CV fits a
+            job, and fill in application forms.
           </p>
         </div>
 
@@ -133,8 +135,8 @@ function HowToUse() {
               </li>
             </Steps>
             <p>
-              <strong>My Account</strong> (top right) shows your profile and
-              takes you to your Job Tracker and the CV analysis.
+              <strong>My Account</strong> (top right) shows your details and
+              takes you to your Job Tracker, your Profile and the CV analysis.
             </p>
           </Section>
 
@@ -187,10 +189,11 @@ function HowToUse() {
             <SubHeading>Saving from other job sites</SubHeading>
             <p>
               On other job sites, such as StepStone, Indeed, Devex or
-              ReliefWeb, open the job and click the <strong>Jobna icon</strong>{" "}
-              in Chrome's toolbar, next to the address bar. (Can't see it?
-              Click the puzzle-piece icon and pin Jobna.) A message on the page
-              confirms the save.
+              ReliefWeb, open the job, click the <strong>Jobna icon</strong> in
+              Chrome's toolbar (next to the address bar) and choose{" "}
+              <strong>Save this job</strong>. (Can't see the icon? Click the
+              puzzle-piece icon and pin Jobna.) A message on the page confirms
+              the save.
             </p>
 
             <SubHeading>If saving doesn't work</SubHeading>
@@ -478,7 +481,133 @@ function HowToUse() {
             </Bullets>
           </Section>
 
-          <Section id="browse-jobs" number={5} title="Browse Jobs">
+          <Section
+            id="my-profile"
+            number={5}
+            title="Your profile and master CV"
+          >
+            <p>
+              <strong>My Profile</strong> stores the details job application
+              forms usually ask for — your name and contact details, work
+              history, education, languages, skills, and form-specific fields
+              such as date of birth, nationality and marital status. Jobna uses
+              it to fill in application forms for you (see{" "}
+              <a
+                href="#application-filler"
+                className="text-blue-600 hover:text-blue-700 underline"
+              >
+                Filling in application forms
+              </a>
+              ). Only you can see it.
+            </p>
+            <p>
+              Open it from <strong>My Account → My Profile → Open My
+              Profile</strong>, or go straight to{" "}
+              <InternalLink to="/profile">My Profile</InternalLink>.
+            </p>
+
+            <SubHeading>Create it from your master CV</SubHeading>
+            <Steps>
+              <li>
+                Click <strong>Upload CV</strong> and choose your master CV
+                (PDF, Word or TXT).
+              </li>
+              <li>
+                Jobna reads it and fills in the form below. Check every section
+                and add anything your CV left out — date of birth and
+                nationality, for example.
+              </li>
+              <li>
+                Click <strong>Save</strong>. Your saved profile only changes
+                when you click Save.
+              </li>
+            </Steps>
+            <p>
+              Reading a CV uses one of a limited number of CV readings each
+              month; the page shows how many you have left. You can always fill
+              in or edit the profile by hand.
+            </p>
+
+            <SubHeading>Keep it up to date</SubHeading>
+            <Bullets>
+              <li>
+                Add or reorder your <strong>work history, education,
+                languages, skills and certificates</strong> with the add
+                buttons and the ↑ / ↓ arrows.
+              </li>
+              <li>
+                A bar at the bottom of the page shows whether you have unsaved
+                changes. Click <strong>Save</strong> to keep them.
+              </li>
+              <li>
+                <strong>Delete this profile</strong> removes your saved profile
+                and the CV text saved with it. Your Job Tracker is not
+                affected.
+              </li>
+            </Bullets>
+          </Section>
+
+          <Section
+            id="application-filler"
+            number={6}
+            title="Filling in application forms"
+          >
+            <p>
+              When you apply on a company's website, the Jobna Chrome extension
+              can fill the application form from your saved profile, so you
+              don't have to type the same details again and again.
+            </p>
+            <p>You need two things first:</p>
+            <Bullets>
+              <li>
+                A saved{" "}
+                <a
+                  href="#my-profile"
+                  className="text-blue-600 hover:text-blue-700 underline"
+                >
+                  profile
+                </a>
+                .
+              </li>
+              <li>
+                The{" "}
+                <ExternalLink href={CHROME_EXTENSION_URL}>
+                  Jobna Chrome extension
+                </ExternalLink>{" "}
+                installed and connected (see{" "}
+                <a
+                  href="#chrome-extension"
+                  className="text-blue-600 hover:text-blue-700 underline"
+                >
+                  Saving jobs with the Chrome extension
+                </a>
+                ).
+              </li>
+            </Bullets>
+
+            <SubHeading>Fill a form</SubHeading>
+            <Steps>
+              <li>Open the company's online application form.</li>
+              <li>
+                Click the <strong>Jobna icon</strong> in Chrome's toolbar and
+                choose <strong>Fill this application</strong>.
+              </li>
+              <li>
+                Jobna fills in the fields it recognises and highlights them. If
+                you change your mind, use <strong>Undo</strong>.
+              </li>
+            </Steps>
+
+            <Note>
+              Always check every field before you submit. Jobna{" "}
+              <strong>never submits the form for you</strong>, and it leaves
+              some things for you to handle yourself: file uploads (your CV and
+              other attachments), consent checkboxes, and sensitive questions
+              such as disability.
+            </Note>
+          </Section>
+
+          <Section id="browse-jobs" number={7} title="Browse Jobs">
             <p>
               <InternalLink to="/browse-jobs">Browse Jobs</InternalLink>{" "}
               lists popular job boards, such as LinkedIn, StepStone and
@@ -488,7 +617,7 @@ function HowToUse() {
             </p>
           </Section>
 
-          <Section id="privacy" number={6} title="Your data">
+          <Section id="privacy" number={8} title="Your data">
             <Bullets>
               <li>
                 Saved jobs are stored in your Jobna account, and only you can
@@ -503,6 +632,17 @@ function HowToUse() {
                 Your CV and job description are sent to Google's AI service
                 (Gemini) to create the report.
               </li>
+              <li>
+                Your profile — the details and the master CV text you save on
+                My Profile — is stored in your Jobna account, and only you can
+                see it. When you create it from your CV, the CV text is sent to
+                Gemini to fill in the profile for you to check.
+              </li>
+              <li>
+                When you fill in an application form, the extension fills the
+                fields in your browser from your profile and never submits the
+                form.
+              </li>
             </Bullets>
             <p>
               The full details are in our{" "}
@@ -510,7 +650,7 @@ function HowToUse() {
             </p>
           </Section>
 
-          <Section id="faq" number={7} title="Questions and problems">
+          <Section id="faq" number={9} title="Questions and problems">
             <p>
               Something not working, or an idea for a new feature? Write to us
               at{" "}
