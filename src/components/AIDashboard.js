@@ -22,6 +22,11 @@ import {
 import { getLeadTicketLabel, parseLeadTicketNumber } from "../utils/jobLeadTickets";
 import { buildLeadDocx, leadDocxFilename } from "../utils/leadDocx";
 
+// Remembers the chosen view (grid or table) between visits.
+const VIEW_STORAGE_KEY = "jobna.dashboardView";
+// The "All" folder tab: a view-everything filter, not a real folder.
+const ALL_FOLDER_ID = "all";
+
 // A clickable cell in the job table: fills the cell, looks like text, and
 // shows a light blue background on hover or keyboard focus.
 const TABLE_LINK_CLASS =
@@ -78,6 +83,7 @@ const FOLDER_SORTS = [
   { id: "newest", label: "Newest first" },
   { id: "oldest", label: "Oldest first" },
   { id: "company", label: "Company A–Z" },
+  { id: "ticket", label: "Ticket number" },
 ];
 
 function sortLeads(leads, sortId) {
@@ -88,6 +94,15 @@ function sortLeads(leads, sortId) {
         sensitivity: "base",
       })
     );
+  } else if (sortId === "ticket") {
+    sorted.sort((a, b) => {
+      const ticketA = parseLeadTicketNumber(a.ticketNumber);
+      const ticketB = parseLeadTicketNumber(b.ticketNumber);
+      if (ticketA == null && ticketB == null) return 0;
+      if (ticketA == null) return 1;
+      if (ticketB == null) return -1;
+      return ticketA - ticketB;
+    });
   } else {
     const direction = sortId === "oldest" ? 1 : -1;
     sorted.sort(
@@ -100,7 +115,13 @@ function sortLeads(leads, sortId) {
 function leadMatchesQuery(lead, query) {
   const text = query.trim().toLowerCase();
   if (!text) return true;
-  return [getLeadTitle(lead), getLeadCompany(lead), getLeadTicketLabel(lead)]
+  return [
+    getLeadTitle(lead),
+    getLeadCompany(lead),
+    getLeadTicketLabel(lead),
+    getLeadFolderLabel(lead),
+    getLeadSourceLabel(lead),
+  ]
     .filter(Boolean)
     .some((value) => value.toLowerCase().includes(text));
 }
@@ -268,7 +289,6 @@ function LeadMenu({ lead, onOpen, onMoveTo, onDelete }) {
 // dragged onto a folder.
 function LeadCard({
   lead,
-  highlighted,
   onOpen,
   onBackToTable,
   onMoveTo,
@@ -300,9 +320,7 @@ function LeadCard({
       }}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      className={`group/card relative flex h-full min-h-[190px] flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-sm cursor-pointer transition-shadow duration-500 hover:border-indigo-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
-        highlighted ? "ring-4 ring-blue-400" : ""
-      }`}
+      className="group/card relative flex h-full min-h-[190px] flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-sm cursor-pointer transition-shadow duration-500 hover:border-indigo-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
     >
       <div className="mb-3 flex items-start justify-between gap-2">
         {ticketLabel ? (
@@ -888,18 +906,20 @@ function AIDashboard() {
   // Clicking the table: where to scroll once the folder is open, and which
   // card to highlight for a moment.
   const [pendingScroll, setPendingScroll] = useState(null);
-  const [highlightLeadId, setHighlightLeadId] = useState(null);
-  const highlightTimer = useRef(null);
   // The up arrow on a card: the job's table row to highlight for a moment.
   const [highlightRowId, setHighlightRowId] = useState(null);
   const rowHighlightTimer = useRef(null);
-  const folderGridRef = useRef(null);
-  // The job open in the side panel, and the folder's search and sort.
   const [openLeadId, setOpenLeadId] = useState(null);
-  const [folderQuery, setFolderQuery] = useState("");
-  const [folderSort, setFolderSort] = useState("newest");
-  // Search above the job table.
-  const [tableQuery, setTableQuery] = useState("");
+  // Shared by both views: the search box, the sort, and which view shows.
+  // The view is remembered between visits.
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState("newest");
+  const [view, setView] = useState(() => {
+    if (typeof window === "undefined") return "grid";
+    return window.localStorage.getItem(VIEW_STORAGE_KEY) === "table"
+      ? "table"
+      : "grid";
+  });
 
   useEffect(() => {
     let unsubscribeLeads = () => {};
@@ -934,71 +954,61 @@ function AIDashboard() {
     };
   }, [navigate]);
 
-  // Runs after the clicked job's folder is open, so its card is on the page.
+  // After switching to the table view, scrolls to the job's row and
+  // highlights it for a moment.
   useEffect(() => {
     if (!pendingScroll) return;
-    const { type, leadId } = pendingScroll;
+    const { leadId } = pendingScroll;
     setPendingScroll(null);
 
-    const target =
-      type === "lead"
-        ? document.getElementById(`lead-card-${leadId}`)
-        : type === "row"
-        ? document.getElementById(`lead-row-${leadId}`)
-        : folderGridRef.current;
+    const target = document.getElementById(`lead-row-${leadId}`);
     if (!target) return;
-    target.scrollIntoView({
-      behavior: "smooth",
-      block: type === "folder" ? "start" : "center",
-    });
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
 
-    if (type === "row") {
-      clearTimeout(rowHighlightTimer.current);
-      setHighlightRowId(leadId);
-      rowHighlightTimer.current = setTimeout(() => setHighlightRowId(null), 2000);
-    }
-
-    if (type === "lead") {
-      clearTimeout(highlightTimer.current);
-      setHighlightLeadId(leadId);
-      highlightTimer.current = setTimeout(() => setHighlightLeadId(null), 2000);
-    }
+    clearTimeout(rowHighlightTimer.current);
+    setHighlightRowId(leadId);
+    rowHighlightTimer.current = setTimeout(() => setHighlightRowId(null), 2000);
   }, [pendingScroll]);
 
-  useEffect(
-    () => () => {
-      clearTimeout(highlightTimer.current);
-      clearTimeout(rowHighlightTimer.current);
-    },
-    []
-  );
+  // Remembers the chosen view between visits.
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(VIEW_STORAGE_KEY, view);
+    } catch {
+      /* ignore storage errors */
+    }
+  }, [view]);
 
-  // The up arrow on a card: back to the job's row in the table.
+  useEffect(() => () => clearTimeout(rowHighlightTimer.current), []);
+
+  // The up arrow on a card: switch to the table view and jump to this job's
+  // row. The row only exists when its folder (or "All") is in view, so select
+  // the folder and clear any search first.
   const showLeadRow = (lead) => {
-    setTableQuery("");
+    setView("table");
+    setQuery("");
+    setActiveFolder((current) =>
+      current === ALL_FOLDER_ID ? current : getLeadFolder(lead)
+    );
     setPendingScroll({ type: "row", leadId: lead.id });
   };
 
-  // Ticket, Company and Role cells: open the job's folder and show its card.
-  const showLeadCard = (lead) => {
-    setFolderQuery("");
-    setActiveFolder(getLeadFolder(lead));
-    setPendingScroll({ type: "lead", leadId: lead.id });
-  };
-
-  // Status cells: open the folder the job is in.
-  const showLeadFolder = (lead) => {
-    setActiveFolder(getLeadFolder(lead));
-    setPendingScroll({ type: "folder" });
-  };
-
-  const allFolderLeads = jobLeads.filter(
-    (lead) => getLeadFolder(lead) === activeFolder
+  // Both views render this one list: the active folder (or everything for the
+  // "All" tab), then the shared search, then the shared sort.
+  const scopedLeads =
+    activeFolder === ALL_FOLDER_ID
+      ? jobLeads
+      : jobLeads.filter((lead) => getLeadFolder(lead) === activeFolder);
+  const hasScopedLeads = scopedLeads.length > 0;
+  const visibleLeads = sortLeads(
+    scopedLeads.filter((lead) => leadMatchesQuery(lead, query)),
+    sort
   );
-  const folderLeads = sortLeads(
-    allFolderLeads.filter((lead) => leadMatchesQuery(lead, folderQuery)),
-    folderSort
-  );
+  // Spreadsheet rows keep a running number; row 1 is the header.
+  const tableRows = visibleLeads.map((lead, index) => ({
+    lead,
+    rowNumber: index + 2,
+  }));
   const openLead = jobLeads.find((lead) => lead.id === openLeadId) || null;
 
   // Escape closes the side panel (unless the delete question is open).
@@ -1010,33 +1020,6 @@ function AIDashboard() {
     document.addEventListener("keydown", handleKey);
     return () => document.removeEventListener("keydown", handleKey);
   }, [openLeadId, leadToDelete]);
-
-  const spreadsheetLeads = [...jobLeads].sort((a, b) => {
-    const ticketA = parseLeadTicketNumber(a.ticketNumber);
-    const ticketB = parseLeadTicketNumber(b.ticketNumber);
-    if (ticketA == null && ticketB == null) return 0;
-    if (ticketA == null) return 1;
-    if (ticketB == null) return -1;
-    return ticketA - ticketB;
-  });
-
-  // Rows keep their spreadsheet row number while the search hides others.
-  const tableSearch = tableQuery.trim().toLowerCase();
-  const tableRows = spreadsheetLeads
-    .map((lead, index) => ({ lead, rowNumber: index + 2 }))
-    .filter(
-      ({ lead }) =>
-        !tableSearch ||
-        [
-          getLeadTicketLabel(lead),
-          getLeadCompany(lead),
-          getLeadTitle(lead),
-          getLeadFolderLabel(lead),
-          getLeadSourceLabel(lead),
-        ]
-          .filter(Boolean)
-          .some((value) => value.toLowerCase().includes(tableSearch))
-    );
 
   const handleDropOnFolder = async (folderId, leadId) => {
     setDropFolderId(null);
@@ -1233,167 +1216,64 @@ function AIDashboard() {
         </div>
 
         <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <h1 className="text-3xl font-bold text-gray-900">
-            Your Job Tracker
-          </h1>
-          {spreadsheetLeads.length > 0 && (
-            <div className="flex items-center gap-3">
-              {tableSearch && (
-                <span className="whitespace-nowrap text-sm text-gray-500">
-                  {tableRows.length} of {spreadsheetLeads.length}
-                </span>
-              )}
+          <h1 className="text-3xl font-bold text-gray-900">Your Job Tracker</h1>
+          {jobLeads.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 type="search"
-                value={tableQuery}
-                onChange={(event) => setTableQuery(event.target.value)}
-                placeholder="Search ticket, company, role, status or source"
-                aria-label="Search the job table"
-                className="w-full rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 sm:w-80"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search title, company, ticket, status or source"
+                aria-label="Search your jobs"
+                className="w-full rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 sm:w-72"
               />
+              <select
+                value={sort}
+                onChange={(event) => setSort(event.target.value)}
+                aria-label="Sort your jobs"
+                className="rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              >
+                {FOLDER_SORTS.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <div
+                className="inline-flex shrink-0 rounded-lg border border-gray-300 bg-white p-0.5"
+                role="group"
+                aria-label="Choose a view"
+              >
+                <button
+                  type="button"
+                  onClick={() => setView("grid")}
+                  aria-pressed={view === "grid"}
+                  className={`rounded-md px-3 py-1 text-sm font-semibold transition-colors ${
+                    view === "grid"
+                      ? "bg-indigo-600 text-white"
+                      : "text-gray-600 hover:text-gray-900"
+                  }`}
+                >
+                  Grid
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setView("table")}
+                  aria-pressed={view === "table"}
+                  className={`rounded-md px-3 py-1 text-sm font-semibold transition-colors ${
+                    view === "table"
+                      ? "bg-indigo-600 text-white"
+                      : "text-gray-600 hover:text-gray-900"
+                  }`}
+                >
+                  Table
+                </button>
+              </div>
             </div>
           )}
         </div>
 
-        <div className="mb-8 overflow-x-auto border border-gray-300 rounded bg-white">
-          <table className="w-full min-w-[720px] border-collapse text-sm">
-            <thead>
-              <tr>
-                <th className="w-10 border border-gray-300 bg-gray-100 px-2 py-1 font-medium text-gray-500"></th>
-                {["A", "B", "C", "D", "E", "F"].map((letter) => (
-                  <th
-                    key={letter}
-                    className="border border-gray-300 bg-gray-100 px-2 py-1 font-medium text-gray-500 text-center"
-                  >
-                    {letter}
-                  </th>
-                ))}
-              </tr>
-              <tr>
-                <th className="w-10 border border-gray-300 bg-[#217346] px-2 py-1 font-medium text-white text-center">
-                  1
-                </th>
-                {["Ticket", "Company", "Role", "Status", "Saved", "Source"].map(
-                  (label) => (
-                    <th
-                      key={label}
-                      className="border border-gray-300 bg-[#217346] px-2 py-1 font-medium text-white text-left"
-                    >
-                      {label}
-                    </th>
-                  )
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {spreadsheetLeads.length === 0 ? (
-                <tr>
-                  <th className="w-10 border border-gray-300 bg-gray-100 px-2 py-1 font-normal text-gray-500 text-center">
-                    2
-                  </th>
-                  <td
-                    colSpan={6}
-                    className="border border-gray-300 px-2 py-2 text-gray-500"
-                  >
-                    No saved job leads yet.
-                  </td>
-                </tr>
-              ) : tableRows.length === 0 ? (
-                <tr>
-                  <th className="w-10 border border-gray-300 bg-gray-100 px-2 py-1 font-normal text-gray-500 text-center">
-                    2
-                  </th>
-                  <td
-                    colSpan={6}
-                    className="border border-gray-300 px-2 py-2 text-gray-500"
-                  >
-                    No jobs match “{tableQuery.trim()}”.{" "}
-                    <button
-                      type="button"
-                      onClick={() => setTableQuery("")}
-                      className="font-semibold text-indigo-600 hover:text-indigo-800"
-                    >
-                      Clear search
-                    </button>
-                  </td>
-                </tr>
-              ) : (
-                tableRows.map(({ lead, rowNumber }) => (
-                  <tr
-                    key={lead.id}
-                    id={`lead-row-${lead.id}`}
-                    className={`transition-colors duration-700 ${
-                      highlightRowId === lead.id ? "bg-blue-100" : ""
-                    }`}
-                  >
-                    <th className="w-10 border border-gray-300 bg-gray-100 px-2 py-1 font-normal text-gray-500 text-center">
-                      {rowNumber}
-                    </th>
-                    <td className="border border-gray-300 p-0 font-medium text-gray-900 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => showLeadCard(lead)}
-                        title="Show this job card"
-                        className={TABLE_LINK_CLASS}
-                      >
-                        {getLeadTicketLabel(lead) || "—"}
-                      </button>
-                    </td>
-                    <td className="border border-gray-300 p-0 text-gray-900">
-                      <button
-                        type="button"
-                        onClick={() => showLeadCard(lead)}
-                        title="Show this job card"
-                        className={TABLE_LINK_CLASS}
-                      >
-                        {getLeadCompany(lead) || "—"}
-                      </button>
-                    </td>
-                    <td className="border border-gray-300 p-0 text-gray-900">
-                      <button
-                        type="button"
-                        onClick={() => showLeadCard(lead)}
-                        title="Show this job card"
-                        className={TABLE_LINK_CLASS}
-                      >
-                        {getLeadTitle(lead)}
-                      </button>
-                    </td>
-                    <td className="border border-gray-300 p-0 text-gray-900">
-                      <button
-                        type="button"
-                        onClick={() => showLeadFolder(lead)}
-                        title={`Open the ${getLeadFolderLabel(lead)} folder`}
-                        className={TABLE_LINK_CLASS}
-                      >
-                        {getLeadFolderLabel(lead)}
-                      </button>
-                    </td>
-                    <td className="border border-gray-300 px-2 py-1 text-gray-900 whitespace-nowrap">
-                      {formatLeadDate(lead.createdAt)}
-                    </td>
-                    <td className="border border-gray-300 px-2 py-1 text-gray-900">
-                      {lead.sourceUrl || lead.url ? (
-                        <a
-                          href={lead.sourceUrl || lead.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-gray-900 hover:underline"
-                        >
-                          {getLeadSourceLabel(lead)}
-                        </a>
-                      ) : (
-                        getLeadSourceLabel(lead)
-                      )}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="-mt-4 mb-8">
+        <div className="mb-6 mt-2">
           <button
             type="button"
             onClick={handleOpenCreateLead}
@@ -1403,9 +1283,10 @@ function AIDashboard() {
           </button>
         </div>
 
-        <p className="text-gray-600 mb-8">
-          Click a folder tab to see its jobs. Click a job card for its
-          details, or drag it onto another folder tab to move it.
+        <p className="text-gray-600 mb-6">
+          Pick a folder tab, then switch between Grid and Table with the
+          buttons above. In Grid view you can drag a card onto another folder
+          tab to move it.
         </p>
 
         {moveError && (
@@ -1416,12 +1297,51 @@ function AIDashboard() {
 
         {/* Folder tabs sitting on the panel; the open folder's tab merges
             into it, like a file-folder tab. Tabs are also drop targets. */}
-        <div ref={folderGridRef} className="scroll-mt-4">
+        <div className="scroll-mt-4">
           <div
             role="tablist"
             aria-label="Status folders"
             className="relative z-10 -mb-px flex items-end gap-1 overflow-x-auto px-2"
           >
+            {(() => {
+              const isActive = activeFolder === ALL_FOLDER_ID;
+              return (
+                <button
+                  id="folder-tab-all"
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-controls="folder-panel"
+                  onClick={() => setActiveFolder(ALL_FOLDER_ID)}
+                  className={`flex shrink-0 items-center gap-2 whitespace-nowrap rounded-t-xl border px-4 font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400 ${
+                    isActive
+                      ? "border-slate-200 border-b-0 bg-slate-100 py-3 text-gray-900"
+                      : "border-slate-200 bg-white py-2.5 text-gray-600 hover:bg-indigo-50 hover:text-gray-900"
+                  }`}
+                >
+                  <svg
+                    className={`h-5 w-5 ${
+                      isActive ? "text-indigo-600" : "text-slate-400"
+                    }`}
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" />
+                  </svg>
+                  All
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-xs ${
+                      isActive
+                        ? "bg-white text-gray-700"
+                        : "bg-gray-100 text-gray-600"
+                    }`}
+                  >
+                    {jobLeads.length}
+                  </span>
+                </button>
+              );
+            })()}
             {JOB_LEAD_FOLDERS.map((folder) => {
               const isActive = activeFolder === folder.id;
               const isDropTarget = dropFolderId === folder.id;
@@ -1496,62 +1416,146 @@ function AIDashboard() {
           id="folder-panel"
           role="tabpanel"
           aria-labelledby={`folder-tab-${activeFolder}`}
-          className="rounded-lg border border-slate-200 bg-slate-100 p-6 shadow-lg"
+          className="rounded-lg border border-slate-200 bg-slate-100 p-4 shadow-lg sm:p-6"
         >
-          {allFolderLeads.length > 0 && (
-            <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
-              <input
-                type="search"
-                value={folderQuery}
-                onChange={(event) => setFolderQuery(event.target.value)}
-                placeholder="Search title, company or ticket"
-                aria-label="Search this folder"
-                className="w-full rounded-lg border border-gray-300 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 sm:w-64"
-              />
-              <select
-                value={folderSort}
-                onChange={(event) => setFolderSort(event.target.value)}
-                aria-label="Sort this folder"
-                className="rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-              >
-                {FOLDER_SORTS.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          {allFolderLeads.length === 0 ? (
+          {!hasScopedLeads ? (
             <div className="rounded-lg border border-dashed border-gray-300 bg-gray-50 p-6 text-center">
               <p className="text-gray-600 font-medium">
-                No job leads in this folder yet.
+                {jobLeads.length === 0 || activeFolder === ALL_FOLDER_ID
+                  ? "No saved job leads yet."
+                  : "No job leads in this folder yet."}
               </p>
-              <p className="text-sm text-gray-500 mt-2">
-                Drag a card from another folder onto this one to move it here.
-              </p>
+              {jobLeads.length > 0 && activeFolder !== ALL_FOLDER_ID && (
+                <p className="text-sm text-gray-500 mt-2">
+                  Drag a card from another folder onto this one to move it here.
+                </p>
+              )}
             </div>
-          ) : folderLeads.length === 0 ? (
+          ) : visibleLeads.length === 0 ? (
             <div className="rounded-lg border border-dashed border-gray-300 bg-gray-50 p-6 text-center">
               <p className="text-gray-600 font-medium">
-                No jobs in this folder match “{folderQuery.trim()}”.
+                No jobs match “{query.trim()}”.
               </p>
               <button
                 type="button"
-                onClick={() => setFolderQuery("")}
+                onClick={() => setQuery("")}
                 className="mt-2 text-sm font-semibold text-indigo-600 hover:text-indigo-800"
               >
                 Clear search
               </button>
             </div>
+          ) : view === "table" ? (
+            <div className="overflow-x-auto rounded border border-gray-300 bg-white">
+              <table className="w-full min-w-[720px] border-collapse text-sm">
+                <thead>
+                  <tr>
+                    <th className="w-10 border border-gray-300 bg-gray-100 px-2 py-1 font-medium text-gray-500"></th>
+                    {["A", "B", "C", "D", "E", "F"].map((letter) => (
+                      <th
+                        key={letter}
+                        className="border border-gray-300 bg-gray-100 px-2 py-1 font-medium text-gray-500 text-center"
+                      >
+                        {letter}
+                      </th>
+                    ))}
+                  </tr>
+                  <tr>
+                    <th className="w-10 border border-gray-300 bg-[#217346] px-2 py-1 font-medium text-white text-center">
+                      1
+                    </th>
+                    {["Ticket", "Company", "Role", "Status", "Saved", "Source"].map(
+                      (label) => (
+                        <th
+                          key={label}
+                          className="border border-gray-300 bg-[#217346] px-2 py-1 font-medium text-white text-left"
+                        >
+                          {label}
+                        </th>
+                      )
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {tableRows.map(({ lead, rowNumber }) => (
+                    <tr
+                      key={lead.id}
+                      id={`lead-row-${lead.id}`}
+                      className={`transition-colors duration-700 ${
+                        highlightRowId === lead.id ? "bg-blue-100" : ""
+                      }`}
+                    >
+                      <th className="w-10 border border-gray-300 bg-gray-100 px-2 py-1 font-normal text-gray-500 text-center">
+                        {rowNumber}
+                      </th>
+                      <td className="border border-gray-300 p-0 font-medium text-gray-900 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setOpenLeadId(lead.id)}
+                          title="Open details"
+                          className={TABLE_LINK_CLASS}
+                        >
+                          {getLeadTicketLabel(lead) || "—"}
+                        </button>
+                      </td>
+                      <td className="border border-gray-300 p-0 text-gray-900">
+                        <button
+                          type="button"
+                          onClick={() => setOpenLeadId(lead.id)}
+                          title="Open details"
+                          className={TABLE_LINK_CLASS}
+                        >
+                          {getLeadCompany(lead) || "—"}
+                        </button>
+                      </td>
+                      <td className="border border-gray-300 p-0 text-gray-900">
+                        <button
+                          type="button"
+                          onClick={() => setOpenLeadId(lead.id)}
+                          title="Open details"
+                          className={TABLE_LINK_CLASS}
+                        >
+                          {getLeadTitle(lead)}
+                        </button>
+                      </td>
+                      <td className="border border-gray-300 p-0 text-gray-900">
+                        <button
+                          type="button"
+                          onClick={() => setOpenLeadId(lead.id)}
+                          title="Open details"
+                          className={TABLE_LINK_CLASS}
+                        >
+                          {getLeadFolderLabel(lead)}
+                        </button>
+                      </td>
+                      <td className="border border-gray-300 px-2 py-1 text-gray-900 whitespace-nowrap">
+                        {formatLeadDate(lead.createdAt)}
+                      </td>
+                      <td className="border border-gray-300 px-2 py-1 text-gray-900">
+                        {lead.sourceUrl || lead.url ? (
+                          <a
+                            href={lead.sourceUrl || lead.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(event) => event.stopPropagation()}
+                            className="text-gray-900 hover:underline"
+                          >
+                            {getLeadSourceLabel(lead)}
+                          </a>
+                        ) : (
+                          getLeadSourceLabel(lead)
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {folderLeads.map((lead) => (
+              {visibleLeads.map((lead) => (
                 <LeadCard
                   key={lead.id}
                   lead={lead}
-                  highlighted={highlightLeadId === lead.id}
                   onOpen={() => setOpenLeadId(lead.id)}
                   onBackToTable={() => showLeadRow(lead)}
                   onMoveTo={(folderId) => handleDropOnFolder(folderId, lead.id)}
