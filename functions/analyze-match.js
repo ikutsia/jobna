@@ -4,6 +4,7 @@ const { isWhitelisted } = require("./_shared/whitelist");
 const {
   analyzeMatch,
   AnalysisError,
+  detectLanguage,
   PROMPT_VERSION,
 } = require("./_shared/matchAnalysis");
 
@@ -125,11 +126,14 @@ async function refundAnalysis(firebaseAdmin, uid) {
 }
 
 // One saved report per user, CV, job description, model and prompt version.
+// A Georgian job description now yields a Georgian report, so its key gets a
+// "ka" tag to keep it apart from any report cached before this change. For
+// every other language nothing is appended, so those keys stay exactly as
+// before and their cached reports keep being reused.
 function resultId(uid, model, cvText, jdText) {
-  return crypto
-    .createHash("sha256")
-    .update([uid, PROMPT_VERSION, model, cvText, jdText].join("\u0000"))
-    .digest("hex");
+  const parts = [uid, PROMPT_VERSION, model, cvText, jdText];
+  if (detectLanguage(jdText) === "ka") parts.push("ka");
+  return crypto.createHash("sha256").update(parts.join("\u0000")).digest("hex");
 }
 
 // Counts requests handled by this server instance. The first one on a newly
